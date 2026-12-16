@@ -12,7 +12,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15 # Apple Silicon (arm64); macos-13/14 images retired, macos-15 is current
+    runs-on: macos-latest # arm64; alias tracks GitHub's current stable macOS image (avoids retired-label queue stalls)
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -51,5 +51,6 @@ jobs:
             dist/SHA256SUMS-mac.txt
           if-no-files-found: error
           retention-days: 14
+
 
 
