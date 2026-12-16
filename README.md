@@ -20,6 +20,12 @@ Fuyplex is a desktop application that brings a fast local terminal and a full re
 
 It speaks SSH, SFTP, Telnet, serial and Remote Desktop, manages your hosts and keys, and keeps everything local — there is no cloud service behind it and no telemetry. Every feature is included for everyone; the project is a single, fully open codebase.
 
+<div align="center">
+
+<img src="resources/screenshot.png" alt="Fuyplex showing the host sidebar and a split terminal" width="900" />
+
+</div>
+
 ## Features
 
 - **Terminals** — fast, GPU-accelerated local terminals (PowerShell, cmd, WSL, bash and more), with tabs and split panes.
