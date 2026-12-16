@@ -12,7 +12,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13 # Intel; macos-14 arm64 maps to an unsupported XL SKU on this account
+    runs-on: macos-14 # Apple Silicon (arm64); free GitHub-hosted runner for public repos
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -51,3 +51,4 @@ jobs:
             dist/SHA256SUMS-mac.txt
           if-no-files-found: error
           retention-days: 14
+
