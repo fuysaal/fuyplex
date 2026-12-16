@@ -1,0 +1,67 @@
+# Linux build + full E2E on a real Ubuntu kernel. Local WSL2 cannot run the
+# refused-connection test (its NAT loopback drops SYNs to a closed port instead
+# of sending RST), so the Linux E2E gate lives here, where 127.0.0.1 refuses
+# normally. Unsigned, like the macOS build. No licence or signing secret is read.
+name: linux
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: System dependencies (headless screen + keyring)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb gnome-keyring dbus-x11 zsh fish
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint + typecheck
+        run: npm run check
+
+      - name: Unit tests
+        run: npx vitest run
+
+      - name: Build AppImage + deb (unsigned)
+        run: npm run dist:linux
+
+      - name: E2E (xvfb + unlocked keyring)
+        run: bash scripts/e2e-linux.sh
+
+      - name: Checksums
+        if: always()
+        run: shasum -a 256 dist/*.AppImage dist/*.deb | tee dist/SHA256SUMS-linux.txt
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuyplex-linux
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+            dist/SHA256SUMS-linux.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload E2E traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-linux-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,133 @@
+// A real container (throw-away alpine), when Docker answers: Terminals > Containers >
+// Open runs a shell inside it. Skipped where Docker is not installed or not running.
+import {
+  _electron as electron,
+  expect,
+  test,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { findTools } from '../../src/main/containers'
+
+const NAME = 'fuyplex-e2e-shell'
+const docker = findTools().docker?.file ?? null
+const dockerOk = ((): boolean => {
+  if (!docker) return false
+  try {
+    execFileSync(docker, ['version', '--format', '{{.Server.Version}}'], {
+      timeout: 20000,
+      stdio: 'pipe'
+    })
+    return true
+  } catch {
+    return false
+  }
+})()
+
+let tmp: string
+let app: ElectronApplication | null = null
+let page: Page
+
+test.skip(!dockerOk, 'Docker is not running')
+
+const rm = (): void => {
+  try {
+    execFileSync(docker!, ['rm', '-f', NAME], { timeout: 60000, stdio: 'pipe' })
+  } catch {
+    /* not there */
+  }
+}
+
+test.beforeAll(async () => {
+  rm()
+  execFileSync(docker!, ['run', '-d', '--rm', '--name', NAME, 'alpine:3', 'sleep', '600'], {
+    timeout: 180000,
+    stdio: 'pipe'
+  })
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-e2e-ctr-'))
+  fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({ restoreSession: false }))
+  app = await electron.launch({
+    args: ['.'],
+    env: { ...process.env, FUYPLEX_USER_DATA: tmp, FUYPLEX_E2E: '1' }
+  })
+  page = await app.firstWindow()
+  await page.waitForSelector('.tab-pane.active .xterm', { timeout: 10000 })
+})
+
+test.afterAll(async () => {
+  await app?.close()
+  rm()
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+})
+
+const lastTerminal = (): Promise<string> =>
+  page.evaluate(() => {
+    type T = {
+      buffer: {
+        active: {
+          length: number
+          getLine(i: number): { translateToString(t: boolean): string } | undefined
+        }
+      }
+    }
+    const terms = [
+      ...(window as unknown as { __fuyplexTerms: Map<string, T> }).__fuyplexTerms.values()
+    ]
+    const b = terms[terms.length - 1].buffer.active
+    return Array.from(
+      { length: b.length },
+      (_, i) => b.getLine(i)?.translateToString(true) ?? ''
+    ).join('\n')
+  })
+
+test('a shell inside a running Docker container', async () => {
+  await page.getByRole('button', { name: 'Choose terminal' }).click()
+  await page.getByRole('menu').getByRole('menuitem', { name: 'More terminals…' }).click()
+  const d = page.getByRole('dialog', { name: 'Terminals' })
+  const c = d.getByRole('region', { name: 'Containers' })
+  await c.getByLabel('Filter containers').fill(NAME)
+  await c.getByRole('button', { name: `Open a shell in ${NAME}` }).click({ timeout: 40000 })
+  await expect(page.locator('.tab-title', { hasText: `${NAME} (docker)` })).toHaveCount(1)
+  await page.waitForTimeout(1500)
+  await page.keyboard.type('echo in-$((6*7)) && cat /etc/alpine-release\r')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/in-42\s+3\.\d+/)
+})
+
+test('Ctrl+K: a container by name, /docker and /help', async () => {
+  const p = page.getByRole('dialog', { name: 'Quick connect' })
+  const options = p.getByRole('option')
+  const open = async (text: string): Promise<void> => {
+    await page.keyboard.press('Control+K')
+    await expect(p).toBeVisible()
+    await page.keyboard.type(text)
+  }
+  const tabs = page.locator('.tab-title', { hasText: `${NAME} (docker)` })
+  const before = await tabs.count()
+
+  await open(NAME)
+  await expect(p.locator('.palette-row.selected')).toContainText('Docker', { timeout: 20000 })
+  await page.keyboard.press('Enter')
+  await expect(tabs).toHaveCount(before + 1)
+  await page.waitForTimeout(1500)
+  await page.keyboard.type('echo pal-$((6*8))\r')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toContain('pal-48')
+
+  await open('/docker alpine')
+  await expect(options.filter({ hasText: NAME })).toBeVisible({ timeout: 20000 })
+  await page.keyboard.press('Escape')
+
+  // "/he" + Enter completes to the full list; a setting found there opens in Settings.
+  await open('/he')
+  await page.keyboard.press('Enter')
+  await expect(options.filter({ hasText: 'Tunnels (port forwards)' })).toHaveCount(1)
+  await page.screenshot({ path: 'test-results/palette-help.png' })
+  await page.keyboard.type('search box in the title bar')
+  await page.keyboard.press('Enter')
+  const s = page.getByRole('dialog', { name: 'Settings' })
+  await expect(s.getByLabel('Show a search box in the title bar')).toBeVisible()
+  await page.keyboard.press('Escape')
+})

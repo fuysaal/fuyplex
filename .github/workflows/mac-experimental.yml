@@ -1,0 +1,53 @@
+# Experimental macOS build (unsigned). Runs on a GitHub-hosted macOS runner,
+# so no Mac is needed locally. The build is UNSIGNED and UNNOTARIZED: on first
+# launch macOS asks the user to allow it (right-click > Open). The workflow sees
+# no licence signing key and no other secret — it only compiles and tests.
+name: mac-experimental
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: macos-13 # Intel; macos-14 arm64 maps to an unsupported XL SKU on this account
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint + typecheck
+        run: npm run check
+
+      - name: Unit tests
+        run: npx vitest run
+
+      - name: Build unsigned dmg + zip
+        env:
+          # No Developer ID on CI: build unsigned instead of failing on a
+          # missing identity. Nothing here reads a licence or signing secret.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:mac
+
+      - name: Checksums
+        run: shasum -a 256 dist/*.dmg dist/*.zip | tee dist/SHA256SUMS-mac.txt
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuyplex-mac-experimental
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS-mac.txt
+          if-no-files-found: error
+          retention-days: 14

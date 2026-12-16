@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Fuyplex</displayName>
+  <description>Policies for Fuyplex — Secure SSH Client &amp; Terminal. A policy beats the user's setting, which then shows as managed. Changes apply when Fuyplex starts again.</description>
+  <resources>
+    <stringTable>
+      <string id="Fuyplex">Fuyplex</string>
+      <string id="SUPPORTED_Fuyplex_0_4">Fuyplex 0.4 and later</string>
+      <string id="SUPPORTED_Fuyplex_0_6">Fuyplex 0.6 and later</string>
+      <string id="DisableAI">Turn off the local AI assistant</string>
+      <string id="DisableAI_Explain">Fuyplex does not offer the local AI assistant (Ollama) and users cannot turn it on. Machine policy wins over user policy.</string>
+      <string id="DisableReverseShellListener">Turn off the reverse-shell listener</string>
+      <string id="DisableReverseShellListener_Explain">Users cannot open listening ports to catch incoming shells. Machine policy wins over user policy.</string>
+      <string id="RequireServerSecurityCheck">Always check server security on connect</string>
+      <string id="RequireServerSecurityCheck_Explain">Fuyplex always prints the SSH and RDP security report (weak algorithms, Terrapin, NLA); users cannot turn it off. Machine policy wins over user policy.</string>
+      <string id="RequireLock">Require the app lock</string>
+      <string id="RequireLock_Explain">Fuyplex locks at start, after the idle time and when Windows locks. It unlocks with Windows Hello, or with the master password when one is set. If neither is available the lock cannot be used. Machine policy wins over user policy.</string>
+      <string id="DisablePasswordSaving">Do not save passwords</string>
+      <string id="DisablePasswordSaving_Explain">Fuyplex neither saves nor uses saved passwords and key passphrases; it asks for them when connecting. Passwords already saved stay in the file but are not used. Machine policy wins over user policy.</string>
+      <string id="RequireSessionLogging">Record every session</string>
+      <string id="RequireSessionLogging_Explain">Every terminal session is written to a log file (with an SHA-256 seal when the end is reached). Use &quot;Session log folder&quot; to choose where. Machine policy wins over user policy.</string>
+      <string id="DisableClipboardFromPrograms">Do not let programs set the clipboard (OSC 52)</string>
+      <string id="DisableClipboardFromPrograms_Explain">Programs in the terminal (tmux, vim, remote servers) cannot write to the clipboard. Machine policy wins over user policy.</string>
+      <string id="BlockShellTelemetry">Stop shells from calling home</string>
+      <string id="BlockShellTelemetry_Explain">Sets the documented opt-out variables (PowerShell and .NET telemetry, PowerShell update check) in every terminal. Machine policy wins over user policy.</string>
+      <string id="DisableTelnet">Block Telnet connections</string>
+      <string id="DisableTelnet_Explain">Telnet hosts (unencrypted) cannot be opened. Machine policy wins over user policy.</string>
+      <string id="DisableAgentForwarding">Block SSH agent forwarding</string>
+      <string id="DisableAgentForwarding_Explain">SSH connections never forward the user's SSH agent (ssh -A), whatever the host is set to. With forwarding, root on the server can use the user's keys while connected. Machine policy wins over user policy.</string>
+      <string id="DisableUpdateCheck">Turn off the update check</string>
+      <string id="DisableUpdateCheck_Explain">Hides "Check for updates" in Settings > Update, so Fuyplex never contacts the update server. Installing an update from a local installer file still works. Machine policy wins over user policy.</string>
+      <string id="LockIdleMinutes">Lock after minutes without input</string>
+      <string id="LockIdleMinutes_Explain">Minutes without keyboard or mouse input before Fuyplex locks (1-480). Users cannot change it. Combine with "Require the app lock".</string>
+      <string id="SessionLogFolder">Session log folder</string>
+      <string id="SessionLogFolder_Explain">Folder for session logs, for example D:\Logs\Fuyplex or a mapped drive. Users cannot change it. Combine with "Record every session".</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="LockIdleMinutes"><decimalTextBox refId="LockIdleMinutes" defaultValue="10">Minutes:</decimalTextBox></presentation>
+      <presentation id="SessionLogFolder"><textBox refId="SessionLogFolder"><label>Folder:</label></textBox></presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

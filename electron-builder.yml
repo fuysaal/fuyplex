@@ -1,0 +1,105 @@
+appId: app.fuyplex
+productName: Fuyplex
+directories:
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - resources/**
+  - '!**/*.map'
+  # Sources and docs; native builds only for the platform being packaged.
+  # Platform sections must not set `files`: theirs would replace this whole list.
+  - '!**/*.{md,markdown,d.ts,cc,h,gyp,gypi}'
+  - '!**/{test,tests,doc,docs,example,examples}/**'
+  - '!node_modules/nan/**'
+  - '!node_modules/node-pty/{deps,src,scripts,typings}/**'
+  - '!node_modules/@serialport/bindings-cpp/src/**'
+  - '!node_modules/node-pty/prebuilds/**'
+  - 'node_modules/node-pty/prebuilds/${platform}-${arch}/**'
+  - '!node_modules/@serialport/bindings-cpp/prebuilds/**'
+  - 'node_modules/@serialport/bindings-cpp/prebuilds/${platform}-*/**'
+extraFiles:
+  - from: resources/THIRD_PARTY_NOTICES.txt
+    to: THIRD_PARTY_NOTICES.txt
+  - from: src/renderer/src/assets/fonts
+    to: licenses/fonts
+    filter: ['LICENSE-*.txt']
+asarUnpack:
+  - resources/**
+  - node_modules/node-pty/**
+  - node_modules/@serialport/**
+  # Pageant helper: Windows cannot start a program from inside app.asar.
+  - node_modules/ssh2/util/pagent.exe
+electronLanguages:
+  - en-US
+  - tr
+compression: maximum
+# Electron fuses (flipped in the binary at package time).
+electronFuses:
+  # node-pty forks its console-list agent with ELECTRON_RUN_AS_NODE; turning this off
+  # would make Fuyplex.exe start a second app window instead.
+  runAsNode: true
+  enableCookieEncryption: true
+  # No NODE_OPTIONS / --inspect: another program cannot inject code or a debugger.
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  loadBrowserProcessSpecificV8Snapshot: false
+win:
+  executableName: Fuyplex
+  icon: build/icon.ico
+  target:
+    - nsis
+    - portable
+    - msi
+  # Group Policy templates next to the program (copy them to PolicyDefinitions).
+  extraFiles:
+    - from: resources/THIRD_PARTY_NOTICES.txt
+      to: THIRD_PARTY_NOTICES.txt
+    - from: src/renderer/src/assets/fonts
+      to: licenses/fonts
+      filter: ['LICENSE-*.txt']
+    - from: build/policies
+      to: policies
+# Linux: built on Linux (node-pty has no Linux prebuild; it is compiled for Electron there).
+linux:
+  executableName: fuyplex
+  icon: build/icon.png
+  category: System;TerminalEmulator;Network
+  synopsis: Secure SSH Client & Terminal
+  syncDesktopName: true
+  target:
+    - AppImage
+    - deb
+  artifactName: ${productName}-${version}-${arch}.${ext}
+deb:
+  maintainer: Fuyplex <noreply@fuyplex.app>
+# macOS: prepared only, not built or tested yet (no Mac). Unsigned until an Apple Developer ID exists.
+mac:
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+  artifactName: ${productName}-${version}-${arch}.${ext}
+publish: null
+# Per-machine MSI for Intune / SCCM / GPO software installation: msiexec /i Fuyplex-<v>.msi /qn
+msi:
+  perMachine: true
+  oneClick: true
+  runAfterFinish: false
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
+  shortcutName: ${productName}
+  # Fixed forever: Windows Installer upgrades in place only with the same UpgradeCode.
+  upgradeCode: 4266EE73-41EB-426C-9622-0F0ADE67867F
+  artifactName: ${productName}-${version}.${ext}
+nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  artifactName: ${productName}-${version}-setup.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
+  createDesktopShortcut: always
+npmRebuild: false

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="fuyplex" namespace="Fuyplex.Policies" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_Fuyplex_0_4" displayName="$(string.SUPPORTED_Fuyplex_0_4)" />
+      <definition name="SUPPORTED_Fuyplex_0_6" displayName="$(string.SUPPORTED_Fuyplex_0_6)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="Fuyplex" displayName="$(string.Fuyplex)" />
+  </categories>
+  <policies>
+    <policy name="DisableAI" class="Both" displayName="$(string.DisableAI)" explainText="$(string.DisableAI_Explain)" key="Software\Policies\Fuyplex" valueName="DisableAI">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableReverseShellListener" class="Both" displayName="$(string.DisableReverseShellListener)" explainText="$(string.DisableReverseShellListener_Explain)" key="Software\Policies\Fuyplex" valueName="DisableReverseShellListener">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="RequireServerSecurityCheck" class="Both" displayName="$(string.RequireServerSecurityCheck)" explainText="$(string.RequireServerSecurityCheck_Explain)" key="Software\Policies\Fuyplex" valueName="RequireServerSecurityCheck">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="RequireLock" class="Both" displayName="$(string.RequireLock)" explainText="$(string.RequireLock_Explain)" key="Software\Policies\Fuyplex" valueName="RequireLock">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisablePasswordSaving" class="Both" displayName="$(string.DisablePasswordSaving)" explainText="$(string.DisablePasswordSaving_Explain)" key="Software\Policies\Fuyplex" valueName="DisablePasswordSaving">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="RequireSessionLogging" class="Both" displayName="$(string.RequireSessionLogging)" explainText="$(string.RequireSessionLogging_Explain)" key="Software\Policies\Fuyplex" valueName="RequireSessionLogging">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableClipboardFromPrograms" class="Both" displayName="$(string.DisableClipboardFromPrograms)" explainText="$(string.DisableClipboardFromPrograms_Explain)" key="Software\Policies\Fuyplex" valueName="DisableClipboardFromPrograms">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="BlockShellTelemetry" class="Both" displayName="$(string.BlockShellTelemetry)" explainText="$(string.BlockShellTelemetry_Explain)" key="Software\Policies\Fuyplex" valueName="BlockShellTelemetry">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableTelnet" class="Both" displayName="$(string.DisableTelnet)" explainText="$(string.DisableTelnet_Explain)" key="Software\Policies\Fuyplex" valueName="DisableTelnet">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableAgentForwarding" class="Both" displayName="$(string.DisableAgentForwarding)" explainText="$(string.DisableAgentForwarding_Explain)" key="Software\Policies\Fuyplex" valueName="DisableAgentForwarding">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_6" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableUpdateCheck" class="Both" displayName="$(string.DisableUpdateCheck)" explainText="$(string.DisableUpdateCheck_Explain)" key="Software\Policies\Fuyplex" valueName="DisableUpdateCheck">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_6" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="LockIdleMinutes" class="Both" displayName="$(string.LockIdleMinutes)" explainText="$(string.LockIdleMinutes_Explain)" key="Software\Policies\Fuyplex" presentation="$(presentation.LockIdleMinutes)">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <elements>
+        <decimal id="LockIdleMinutes" valueName="LockIdleMinutes" minValue="1" maxValue="480" required="true" />
+      </elements>
+    </policy>
+    <policy name="SessionLogFolder" class="Both" displayName="$(string.SessionLogFolder)" explainText="$(string.SessionLogFolder_Explain)" key="Software\Policies\Fuyplex" presentation="$(presentation.SessionLogFolder)">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
+      <elements>
+        <text id="SessionLogFolder" valueName="SessionLogFolder" required="true" maxLength="260" />
+      </elements>
+    </policy>
+  </policies>
+</policyDefinitions>

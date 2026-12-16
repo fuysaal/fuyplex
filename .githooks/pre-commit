@@ -1,0 +1,14 @@
+#!/bin/sh
+# Lint + typecheck before every commit (a type error once reached a commit when only lint ran).
+# From WSL the Windows toolchain runs through cmd.exe; elsewhere npm runs directly.
+if command -v cmd.exe >/dev/null 2>&1; then
+  cmd.exe /c "npm run check" >/tmp/fuyplex-precommit.log 2>&1
+else
+  npm run check >/tmp/fuyplex-precommit.log 2>&1
+fi
+st=$?
+if [ $st -ne 0 ]; then
+  tail -30 /tmp/fuyplex-precommit.log
+  echo "pre-commit: npm run check failed; fix it (git commit --no-verify only if the user agrees)." >&2
+fi
+exit $st

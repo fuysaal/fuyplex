@@ -1,0 +1,80 @@
+Fuyplex — third-party notices
+===========================
+
+Fuyplex is built on open-source software. Each component keeps its own licence;
+the full licence texts are in the component folders inside resources\app.asar
+and resources\app.asar.unpacked, and Chromium's are in LICENSES.chromium.html
+next to Fuyplex.exe.
+
+Runtime
+  Electron (MIT) with Chromium (BSD-3-Clause and others, see LICENSES.chromium.html)
+  and Node.js (MIT)
+
+Components shipped with Fuyplex
+  @serialport/bindings-cpp 13.0.0  MIT
+  @serialport/bindings-interface 1.2.2  MIT
+  @serialport/parser-byte-length 13.0.0  MIT
+  @serialport/parser-cctalk 13.0.0  MIT
+  @serialport/parser-delimiter 13.0.0  MIT
+  @serialport/parser-inter-byte-timeout 13.0.0  MIT
+  @serialport/parser-packet-length 13.0.0  MIT
+  @serialport/parser-readline 13.0.0  MIT
+  @serialport/parser-ready 13.0.0  MIT
+  @serialport/parser-regex 13.0.0  MIT
+  @serialport/parser-slip-encoder 13.0.0  MIT
+  @serialport/parser-spacepacket 13.0.0  MIT
+  @serialport/stream 13.0.0  MIT
+  @xterm/addon-fit 0.11.0  MIT
+  @xterm/addon-image 0.9.0  MIT
+  @xterm/addon-search 0.16.0  MIT
+  @xterm/addon-unicode11 0.9.0  MIT
+  @xterm/addon-web-links 0.12.0  MIT
+  @xterm/addon-webgl 0.19.0  MIT
+  @xterm/xterm 6.0.0  MIT
+  asn1 0.2.6  MIT
+  bcrypt-pbkdf 1.0.2  BSD-3-Clause
+  crc-32 1.2.2  Apache-2.0
+  debug 4.4.3  MIT
+  ms 2.1.3  MIT
+  node-addon-api 7.1.1  MIT
+  node-gyp-build 4.8.4  MIT
+  node-pty 1.1.0  MIT
+  react 19.3.1  MIT
+  react-dom 19.3.1  MIT
+  safer-buffer 2.1.2  MIT
+  scheduler 0.28.0  MIT
+  serialport 13.0.0  MIT
+  ssh2 1.17.0  MIT
+  trzsz 1.1.8  MIT
+  tweetnacl 0.14.5  Unlicense
+  zmodem.js 0.1.10  Apache-2.0
+
+Fonts (full licence texts in the licenses\fonts folder next to the program)
+  Meslo LG M — Apache License 2.0 (derived from Bitstream Vera Sans Mono)
+  JetBrains Mono — SIL Open Font License 1.1
+  Fira Code — SIL Open Font License 1.1
+  Cascadia Code, Cascadia Mono — SIL Open Font License 1.1 (Microsoft)
+  Hack — MIT License and the Bitstream Vera licence
+  Source Code Pro — SIL Open Font License 1.1 (Adobe)
+  IBM Plex Mono — SIL Open Font License 1.1 (IBM)
+  Ubuntu Mono — Ubuntu Font Licence 1.0
+  Iosevka — SIL Open Font License 1.1
+  DejaVu Sans Mono — Bitstream Vera licence with DejaVu changes (public domain)
+  Font files from the Fontsource packages (fontsource.org), Hack's and Meslo's
+  official releases; subset to Latin and Latin Extended, otherwise unchanged
+  (Meslo converted to WOFF2). Consolas is not shipped: it comes with Windows.
+
+Colour schemes
+  Fuyplex's colour schemes (Graphite, Paper, Phosphor, Nocturne, Fjord, Sunfade,
+  Ember, Slate, Neon Night, Cocoa, Vivid, Console, Daylight, Midnight, Dusk Rose,
+  Woodblock, Evergreen) are Fuyplex's own presets. Several use colour values in the
+  spirit of well-known community palettes published under the MIT licence
+  (Dracula, Nord, Solarized, Gruvbox, One Dark, One Half, Tokyo Night,
+  Catppuccin, GitHub, Rose Pine, Kanagawa, Everforest), Windows' Campbell console
+  colours and the classic Monokai colours. Those projects' names belong to
+  their authors; Fuyplex is not affiliated with or endorsed by them.
+
+Names of other products
+  PuTTY, MobaXterm, OpenSSH, Windows, PowerShell, WSL, Visual Studio, Ollama and
+  other names appear only to say what Fuyplex can import from, open or work with.
+  They are trademarks of their owners. Fuyplex is not affiliated with them.
