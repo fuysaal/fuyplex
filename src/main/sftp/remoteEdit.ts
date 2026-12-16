@@ -10,6 +10,11 @@ import type { EditStatus } from '../../shared/sftp'
 export const MAX_EDIT = 50 * 1024 * 1024
 /** Saves are uploaded this long after the last write (editors write in bursts). */
 const SETTLE_MS = 600
+/**
+ * The local copy is also checked this often. Folder watchers can miss a save
+ * (macOS FSEvents starts late and may drop events); this catches it.
+ */
+const POLL_MS = 1000
 
 /**
  * Types Windows would run (or that run code) when "opened". A remote file of one
@@ -50,6 +55,9 @@ interface Edit {
   /** Remote modification time when downloaded or last uploaded. */
   known: { mtime: number | undefined; size: number }
   watcher: fs.FSWatcher | null
+  poll: ReturnType<typeof setInterval> | undefined
+  /** Local size and mtime last seen by the poll, so each change triggers once. */
+  seen: { size: number; mtime: number }
   timer: ReturnType<typeof setTimeout> | undefined
   busy: boolean
   again: boolean
@@ -92,6 +100,8 @@ export class RemoteEdits {
       local,
       known: { mtime: st.mtime, size: st.size },
       watcher: null,
+      poll: undefined,
+      seen: { size: ls.size, mtime: ls.mtimeMs },
       timer: undefined,
       busy: false,
       again: false,
@@ -100,10 +110,23 @@ export class RemoteEdits {
     }
     this.edits.set(id, e)
     // Editors save by replacing the file, so the folder is watched, not the file.
-    e.watcher = fs.watch(dir, () => {
+    const changed = (): void => {
       clearTimeout(e.timer)
       e.timer = setTimeout(() => void this.upload(e, false), SETTLE_MS)
-    })
+    }
+    e.watcher = fs.watch(dir, changed)
+    e.poll = setInterval(() => {
+      let st: fs.Stats
+      try {
+        st = fs.statSync(local)
+      } catch {
+        return // being replaced by the editor
+      }
+      if (st.size === e.seen.size && st.mtimeMs === e.seen.mtime) return
+      e.seen = { size: st.size, mtime: st.mtimeMs }
+      changed()
+    }, POLL_MS)
+    e.poll.unref?.()
     this.send(e)
     await this.openFile(local)
     return { ...e.info }
@@ -119,6 +142,7 @@ export class RemoteEdits {
     const e = this.edits.get(id)
     if (!e) return
     clearTimeout(e.timer)
+    clearInterval(e.poll)
     e.watcher?.close()
     this.edits.delete(id)
     e.info = { ...e.info, state: 'closed' }

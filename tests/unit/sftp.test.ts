@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { utils } from 'ssh2'
 import { KnownHosts } from '../../src/main/store/knownHosts'
 import { createSftpSession, type SftpSession } from '../../src/main/sftp/session'
@@ -292,6 +292,40 @@ test('remote edit: saves upload, a change on the server is never overwritten sil
   expect(localName('a:b*c?.txt')).toBe('a_b_c_.txt')
   expect(localName('CON.txt')).toBe('_CON.txt')
   expect(localName('trail. ')).toBe('trail')
+}, 30000)
+
+test('remote edit: a save is uploaded even when the folder watcher misses it (macOS FSEvents)', async () => {
+  const { RemoteEdits } = await import('../../src/main/sftp/remoteEdit')
+  await open()
+  const remoteFile = path.join(dir, 'remote', 'home', 'missed.conf')
+  fs.writeFileSync(remoteFile, 'a=1\n')
+  // A watcher that never reports anything, as when FSEvents drops an event.
+  const silent = vi.spyOn(fs, 'watch').mockImplementation(
+    () => ({ close: () => {} }) as unknown as fs.FSWatcher
+  )
+  const states: string[] = []
+  let opened = ''
+  const edits = new RemoteEdits(
+    (e) => states.push(e.state),
+    async (f) => {
+      opened = f
+    }
+  )
+  try {
+    const e = await edits.open('s', session!.remote(), '/home/missed.conf')
+    expect(silent).toHaveBeenCalled()
+    fs.writeFileSync(opened, 'a=2\n')
+    await expect.poll(() => fs.readFileSync(remoteFile, 'utf8'), { timeout: 10000 }).toBe('a=2\n')
+    await expect.poll(() => states.at(-1)).toBe('saved')
+    // Nothing changed locally since: no further upload happens.
+    const n = states.length
+    await new Promise((r) => setTimeout(r, 2500))
+    expect(states.length).toBe(n)
+    edits.stop(e.id)
+  } finally {
+    silent.mockRestore()
+    edits.stopAll()
+  }
 }, 30000)
 
 test('uploads never create world-writable files; overwriting keeps the old permissions', async () => {
