@@ -47,7 +47,7 @@ A pre-commit hook runs lint and typecheck automatically.
 
 ## Reporting security issues
 
-Please do **not** report security vulnerabilities through public issues. Use the repository's **Security** tab to report them privately.
+Please do **not** report security vulnerabilities through public issues. Use the repository's **Security** tab to report them privately; see [SECURITY.md](SECURITY.md) for details.
 
 ## Licence
 
