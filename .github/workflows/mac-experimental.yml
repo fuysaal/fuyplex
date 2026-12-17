@@ -39,6 +39,12 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run dist:mac
 
+      - name: Packaged app can start shells (node-pty spawn-helper is executable)
+        run: |
+          line=$(zipinfo dist/*.zip | grep 'node-pty/prebuilds/darwin-arm64/spawn-helper$')
+          echo "$line"
+          case "$line" in -rwx*) ;; *) echo "::error::spawn-helper is not executable in the packaged app"; exit 1 ;; esac
+
       - name: E2E (real window on the runner's desktop session)
         run: npx playwright test
 
