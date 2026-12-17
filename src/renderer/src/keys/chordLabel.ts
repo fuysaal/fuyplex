@@ -46,5 +46,11 @@ export function chordParts(chord: string, p = platform()): string[] {
   return [...mods.map((m) => (Object.hasOwn(MOD_LABELS, m) ? MOD_LABELS[m] : m)), label]
 }
 
+/** What the shortcut recorder asks for when a key is pressed without a modifier. */
+export function modifierHint(p = platform()): string {
+  const m = modLabels(p)
+  return p === 'darwin' ? `Add ${m.ctrl}, ${m.alt} or ${m.control}` : `Add Ctrl, Alt or ${m.meta}`
+}
+
 /** Single-string form for filtering and accessible names: "Ctrl+Shift+→". */
 export const chordLabel = (chord: string): string => chordParts(chord).join('+')

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import {
   bashPS1,
+  shortHost,
   cmdPrompt,
   isPromptTemplate,
   parseTemplate,
@@ -56,4 +57,10 @@ test("PowerShell: literals are single-quoted with '' escapes", () => {
   const expr = powershellPrompt(parseTemplate("it's {user}"), false, fixed)
   expect(expr).toBe("('it''s ') + ('fuysal')")
   expect(powershellPrompt([], false, fixed)).toBe("''")
+})
+
+test('the prompt host is the short name, as \\h and zsh %m show it', () => {
+  expect(shortHost('Mac-Mini.local')).toBe('mac-mini')
+  expect(shortHost('build01.corp.example')).toBe('build01')
+  expect(shortHost('DESKTOP-1')).toBe('desktop-1')
 })

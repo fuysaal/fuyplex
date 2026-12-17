@@ -78,7 +78,7 @@ export const closeListeners = (): void => {
 import { detectEditors } from './editors'
 import { applyGlobalHotkey, globalHotkeyStatus } from './globalHotkey'
 import { generateKey, installKey, isKeyComment, isKeyName, listKeys } from './sshKeys'
-import { promptParts } from '../shared/prompt'
+import { promptParts, shortHost } from '../shared/prompt'
 import type { SnippetStore } from './store/snippets'
 import type { SessionManager } from './sessions/manager'
 import type { HostStore } from './store/hosts'
@@ -220,7 +220,7 @@ function localPrompt(s: Settings): PromptSpec | null {
   } catch {
     /* no account name: keep the placeholder */
   }
-  return { parts, colors: s.promptColors, fixed: { user, host: os.hostname().toLowerCase() } }
+  return { parts, colors: s.promptColors, fixed: { user, host: shortHost(os.hostname()) } }
 }
 
 /** A folder from the renderer: a bounded string, checked further by the session. */

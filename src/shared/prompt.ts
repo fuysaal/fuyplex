@@ -33,6 +33,9 @@ export const PROMPT_LABELS: Record<PromptStyle, string> = {
 
 export const MAX_PROMPT_TEMPLATE = 200
 
+/** The host as a prompt shows it: the short name (bash \\h, zsh %m), lower-cased; macOS adds ".local". */
+export const shortHost = (hostname: string): string => hostname.split('.')[0].toLowerCase()
+
 export type Token = 'user' | 'host' | 'cwd' | 'dir' | 'time' | 'nl'
 const TOKENS: readonly Token[] = ['user', 'host', 'cwd', 'dir', 'time', 'nl']
 export type Part = { text: string } | { token: Token }
