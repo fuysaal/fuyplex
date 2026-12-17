@@ -45,6 +45,9 @@ jobs:
           echo "$line"
           case "$line" in -rwx*) ;; *) echo "::error::spawn-helper is not executable in the packaged app"; exit 1 ;; esac
 
+      - name: Shells the E2E tests open (zsh comes with macOS)
+        run: brew install fish
+
       - name: E2E (real window on the runner's desktop session)
         run: npx playwright test
 

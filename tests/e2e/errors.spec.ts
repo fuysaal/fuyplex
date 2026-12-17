@@ -27,7 +27,7 @@ async function run(
       })
     })
     await page.waitForTimeout(300)
-    await page.keyboard.press('Control+,')
+    await page.keyboard.press('ControlOrMeta+,')
     const s = page.getByRole('dialog', { name: 'Settings' })
     await s.getByRole('button', { name: 'About', exact: true }).click()
     const section = s.getByRole('region', { name: 'Error report' })

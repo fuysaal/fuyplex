@@ -94,7 +94,7 @@ const unlock = async (): Promise<void> => {
 }
 
 test('a host takes its password from KeePassXC', async () => {
-  await page.keyboard.press('Control+B')
+  await page.keyboard.press('ControlOrMeta+B')
   await page.getByRole('button', { name: 'New host' }).click()
   const ed = page.getByRole('dialog', { name: 'New host' })
   await ed.getByLabel('Name', { exact: true }).fill('kp-srv')
@@ -135,7 +135,7 @@ test('a host takes its password from KeePassXC', async () => {
   await expect.poll(() => logins, { timeout: 20000 }).toBe(1)
 
   // Settings > Security lists KeePassXC as found.
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   const st = page.getByRole('dialog', { name: 'Settings' })
   await st.getByRole('button', { name: 'Security' }).click()
   await openGroup(st, 'Password managers')

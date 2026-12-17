@@ -35,7 +35,7 @@ const box = (): ReturnType<Page['locator']> =>
 test('no search box by default; Ctrl+K opens the palette in the middle', async () => {
   await expect(box()).toHaveCount(0)
   await page.locator('.tab-pane.active .xterm').click()
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('ControlOrMeta+k')
   const dlg = page.getByRole('dialog', { name: 'Quick connect' })
   await expect(dlg).toBeVisible()
   const r = (await dlg.boundingBox())!

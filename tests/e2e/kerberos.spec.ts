@@ -102,7 +102,7 @@ const lastText = (): Promise<string> =>
   })
 
 test('a Kerberos host offers GSSAPI through Windows OpenSSH, then falls back', async () => {
-  await page.keyboard.press('Control+B')
+  await page.keyboard.press('ControlOrMeta+B')
   await page.getByRole('button', { name: 'New host' }).click()
   const d = page.getByRole('dialog', { name: 'New host' })
   await d.getByLabel('Name', { exact: true }).fill('krb')

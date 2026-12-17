@@ -70,7 +70,7 @@ test.afterAll(async () => {
 const settings = (): ReturnType<Page['locator']> => page.getByRole('dialog', { name: 'Settings' })
 
 test('managed settings show the forced value, cannot be changed, and say who set them', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Features' }).click()
   await expect(settings().getByRole('note')).toHaveText(
     'Some settings are managed by your organization.'
@@ -92,7 +92,7 @@ test('managed settings show the forced value, cannot be changed, and say who set
 })
 
 test('no saved passwords: the host form says so and nothing is stored', async () => {
-  await page.keyboard.press('Control+Shift+N')
+  await page.keyboard.press('ControlOrMeta+Shift+N')
   const d = page.getByRole('dialog', { name: 'New host' })
   await expect(d.getByText(/does not allow saved passwords/)).toBeVisible()
   await d.getByLabel('Name', { exact: true }).fill('srv')

@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { waitForShell } from '../helpers/shellReady'
-import { WIN, cdSystem, echoPwd, systemPromptRe, whereSystem } from '../helpers/sh'
+import { WIN, cdSystem, echoPwd, keyLabel, systemPromptRe, whereSystem } from '../helpers/sh'
 
 let app: ElectronApplication
 let page: Page
@@ -54,7 +54,7 @@ test('a split opens in the folder of the pane it was split from', async () => {
   await page.keyboard.type(cdSystem)
   await page.keyboard.press('Enter')
   await expect.poll(lastTerminalText, { timeout: 15000 }).toMatch(systemPromptRe)
-  await page.keyboard.press('Control+Shift+ArrowRight')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(page.locator('.tab-pane.active .xterm')).toHaveCount(2)
   await page.keyboard.type(echoPwd)
   await page.keyboard.press('Enter')
@@ -72,20 +72,20 @@ test('a host shortcut opens the host from anywhere; the sidebar shows it', async
   await d.getByLabel('Username').fill('me')
   await d.getByRole('button', { name: 'Set shortcut' }).click()
   // An app shortcut is refused with the action's name.
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await expect(d.locator('.field-warning')).toContainText('Already used by')
   await d.getByRole('button', { name: 'Change' }).click()
-  await page.keyboard.press('Control+Alt+9')
+  await page.keyboard.press('ControlOrMeta+Alt+9')
   await expect(d.locator('.field-warning')).toHaveCount(0)
   await d.getByRole('button', { name: 'Save' }).click()
   await expect(d).toHaveCount(0)
   await expect(page.locator('.sidebar .host-item', { hasText: 'nowhere' })).toContainText(
-    'Ctrl+Alt+9'
+    keyLabel('Ctrl+Alt+9')
   )
 
   const before = (await tabTitles()).length
   await page.locator('.tab-pane.active .xterm').first().click()
-  await page.keyboard.press('Control+Alt+9')
+  await page.keyboard.press('ControlOrMeta+Alt+9')
   await expect.poll(async () => (await tabTitles()).length).toBe(before + 1)
   expect((await tabTitles()).at(-1)).toContain('nowhere')
 
@@ -101,7 +101,7 @@ const hasWsl = fs.existsSync(
 test('WSL: a split opens in the same Linux folder', async () => {
   test.skip(!hasWsl, 'WSL is not installed')
   await page.locator('.tab-pane.active .xterm').first().click()
-  await page.keyboard.press('Control+Shift+L')
+  await page.keyboard.press('ControlOrMeta+Shift+L')
   const wslName = await page.evaluate(
     async () => (await window.fuyplex.listShells()).find((s) => s.id === 'wsl')?.label ?? 'WSL'
   )
@@ -110,7 +110,7 @@ test('WSL: a split opens in the same Linux folder', async () => {
   await page.keyboard.type('cd /var/log && echo ready-$((40+2))')
   await page.keyboard.press('Enter')
   await expect.poll(lastTerminalText, { timeout: 30000 }).toContain('ready-42')
-  await page.keyboard.press('Control+Shift+ArrowRight')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(page.locator('.tab-pane.active .xterm')).toHaveCount(2)
   await page.waitForTimeout(3000)
   await page.keyboard.type('echo "where=$PWD"')
@@ -135,8 +135,9 @@ test('Settings > Prompt: Classic style shows user@host folder % in new terminals
   await expect(dlg).toHaveCount(0)
 
   // A new terminal of the default shell (PowerShell on Windows).
-  await page.keyboard.press(WIN ? 'Control+Shift+P' : 'Control+T')
-  const host = os.hostname().toLowerCase()
+  await page.keyboard.press(WIN ? 'ControlOrMeta+Shift+P' : 'ControlOrMeta+T')
+  // The prompt shows the short name (bash \h), as macOS reports "name.local".
+  const host = os.hostname().split('.')[0].toLowerCase()
   const user = os.userInfo().username.toLowerCase()
   await expect
     .poll(lastTerminalText, { timeout: 20000 })
@@ -169,19 +170,19 @@ test('the hosts panel can be resized and keeps its width', async () => {
 
 test('Ctrl+Shift+N opens the new host form; Ctrl+Alt+S opens Settings', async () => {
   await page.locator('.tab-pane.active').click()
-  await page.keyboard.press('Control+Shift+N')
+  await page.keyboard.press('ControlOrMeta+Shift+N')
   const d = page.getByRole('dialog', { name: 'New host' })
   await expect(d).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(d).toHaveCount(0)
-  await page.keyboard.press('Control+Alt+S')
+  await page.keyboard.press('ControlOrMeta+Alt+S')
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
   await page.keyboard.press('Escape')
 })
 
 test('Logs tab: retention setting, list, search and delete', async () => {
   // Turn logging on with a custom retention, then record a session.
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   const dlg = page.getByRole('dialog', { name: 'Settings' })
   await dlg.getByRole('button', { name: 'General' }).click()
   await dlg.getByRole('button', { name: /Session logs/ }).click()
@@ -193,13 +194,13 @@ test('Logs tab: retention setting, list, search and delete', async () => {
   await expect(dlg.getByRole('status')).toHaveText('Saved')
   await page.keyboard.press('Escape')
 
-  await page.keyboard.press(WIN ? 'Control+Shift+M' : 'Control+T')
+  await page.keyboard.press(WIN ? 'ControlOrMeta+Shift+M' : 'ControlOrMeta+T')
   await page.waitForTimeout(1500)
   await page.keyboard.type('echo fuyplex-log-marker')
   await page.keyboard.press('Enter')
   await expect.poll(lastTerminalText, { timeout: 15000 }).toContain('fuyplex-log-marker')
 
-  await page.keyboard.press('Control+Shift+J')
+  await page.keyboard.press('ControlOrMeta+Shift+J')
   await expect(page.locator('.tab-title', { hasText: 'Logs' })).toBeVisible()
   const list = page.getByRole('region', { name: 'Session logs' })
   await expect(list).toContainText('not written to for 14 days')
@@ -214,6 +215,6 @@ test('Logs tab: retention setting, list, search and delete', async () => {
 
   // Ctrl+Shift+J again focuses the same Logs tab.
   const tabs = await page.locator('.tab-title', { hasText: 'Logs' }).count()
-  await page.keyboard.press('Control+Shift+J')
+  await page.keyboard.press('ControlOrMeta+Shift+J')
   await expect(page.locator('.tab-title', { hasText: 'Logs' })).toHaveCount(tabs)
 })

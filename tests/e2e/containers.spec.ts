@@ -101,7 +101,7 @@ test('Ctrl+K: a container by name, /docker and /help', async () => {
   const p = page.getByRole('dialog', { name: 'Quick connect' })
   const options = p.getByRole('option')
   const open = async (text: string): Promise<void> => {
-    await page.keyboard.press('Control+K')
+    await page.keyboard.press('ControlOrMeta+K')
     await expect(p).toBeVisible()
     await page.keyboard.type(text)
   }

@@ -94,7 +94,7 @@ test('button bar: a macro waits for output; ask: fills a value', async () => {
 })
 
 test('project: scope, evidence from a selection, report with hashes', async () => {
-  await page.keyboard.press('Control+Shift+U')
+  await page.keyboard.press('ControlOrMeta+Shift+U')
   const pane = page.getByRole('region', { name: 'Project' })
   await pane.getByLabel('Name', { exact: true }).fill('ACME test')
   await pane.getByLabel('Client').fill('ACME')
@@ -106,7 +106,7 @@ test('project: scope, evidence from a selection, report with hashes', async () =
   await expect(page.getByRole('button', { name: 'Active project ACME test' })).toBeVisible()
 
   // A new terminal while the project is active: its log is filed under it.
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await page.locator('.tab-pane.active .xterm').first().click()
   await expect
     .poll(async () => (await text()).match(new RegExp(promptRe.source, 'gim'))?.length ?? 0, {
@@ -116,11 +116,11 @@ test('project: scope, evidence from a selection, report with hashes', async () =
   await page.keyboard.type(`echo "proof-${sum(1, 41)}"`)
   await page.keyboard.press('Enter')
   await expect.poll(text, { timeout: 15000 }).toContain('proof-42')
-  await page.keyboard.press('Control+Shift+A')
-  await page.keyboard.press('Control+Shift+E')
+  await page.keyboard.press('ControlOrMeta+Shift+A')
+  await page.keyboard.press('ControlOrMeta+Shift+E')
   await expect(page.getByRole('status').filter({ hasText: 'Added to the evidence' })).toBeVisible()
 
-  await page.keyboard.press('Control+Shift+U')
+  await page.keyboard.press('ControlOrMeta+Shift+U')
   await expect(pane.getByRole('heading', { name: 'Evidence (1)' })).toBeVisible({ timeout: 10000 })
   await pane.getByLabel('Note', { exact: true }).fill('Command execution as the test user')
   await pane.getByLabel('Note', { exact: true }).blur()
@@ -128,7 +128,7 @@ test('project: scope, evidence from a selection, report with hashes', async () =
 
   // A screenshot becomes a second piece of evidence.
   await page.locator('.tab').first().click()
-  await page.keyboard.press('Control+K')
+  await page.keyboard.press('ControlOrMeta+K')
   await page
     .getByRole('dialog', { name: 'Quick connect' })
     .getByRole('textbox')
@@ -137,7 +137,7 @@ test('project: scope, evidence from a selection, report with hashes', async () =
     .getByRole('option', { name: /Screenshot the terminal/ })
     .first()
     .click()
-  await page.keyboard.press('Control+Shift+U')
+  await page.keyboard.press('ControlOrMeta+Shift+U')
   await expect(pane.getByRole('heading', { name: 'Evidence (2)' })).toBeVisible({ timeout: 10000 })
 
   const file = path.join(tmp, 'report.md')

@@ -157,7 +157,7 @@ test('either panel can show any SSH host: server to server copy', async () => {
 })
 
 test('SFTP for a terminal that is not a saved host (Ctrl+Shift+O)', async () => {
-  await page.keyboard.press('Control+K')
+  await page.keyboard.press('ControlOrMeta+K')
   await page.keyboard.type(`alice@127.0.0.1:${server.port}`)
   await page.keyboard.press('Enter')
   // Quick connect may try local keys first; answer only the password. A fresh
@@ -199,7 +199,7 @@ test('SFTP for a terminal that is not a saved host (Ctrl+Shift+O)', async () => 
       { timeout: 15000 }
     )
     .toContain('READY')
-  await page.keyboard.press('Control+Shift+O')
+  await page.keyboard.press('ControlOrMeta+Shift+O')
   await expect(page.locator('.tab-title', { hasText: '— SFTP' }).last()).toBeVisible()
   const remote = page.locator('.tab-pane.active').getByRole('region', { name: 'Remote files' })
   await expect(remote.getByLabel('Remote path')).toHaveValue('/home', { timeout: 15000 })

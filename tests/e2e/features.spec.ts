@@ -123,7 +123,7 @@ test('a long command in a background tab marks the tab when it ends', async () =
   await expect.poll(allTerminalsText, { timeout: 30000 }).toMatch(promptRe)
   await page.keyboard.type(sleepThen(6, 'slept'))
   await page.keyboard.press('Enter')
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await expect.poll(async () => (await tabTitles()).length).toBe(2)
   try {
     await expect(
@@ -143,7 +143,7 @@ test('Ctrl+Shift+F finds text in every terminal and jumps to it', async () => {
   await page.keyboard.press('Enter')
   await expect.poll(lastTerminalText, { timeout: 15000 }).toContain('needle-in-tab-two')
   await page.locator('.tab').first().click()
-  await page.keyboard.press('Control+Shift+F')
+  await page.keyboard.press('ControlOrMeta+Shift+F')
   const d = page.getByRole('dialog', { name: 'Find in all terminals' })
   await d.locator('input').fill('needle-in-tab')
   await expect(d.getByRole('status')).toContainText('in 1 tab')
@@ -155,7 +155,7 @@ test('Ctrl+Shift+F finds text in every terminal and jumps to it', async () => {
 })
 
 test('workspaces: save the open tabs, open them again from Ctrl+K', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Workspaces' }).click()
   await settings().getByLabel('New workspace name').fill('Dev setup')
   await settings().getByRole('button', { name: 'Save open tabs' }).click()
@@ -170,7 +170,7 @@ test('workspaces: save the open tabs, open them again from Ctrl+K', async () => 
   await page.screenshot({ path: path.resolve('test-results/screens/workspaces.png') })
   await page.keyboard.press('Escape')
   const before = (await tabTitles()).length
-  await page.keyboard.press('Control+K')
+  await page.keyboard.press('ControlOrMeta+K')
   await page.keyboard.type('Dev setup')
   await expect(page.locator('.palette-row', { hasText: 'Dev setup' })).toBeVisible()
   await page.keyboard.press('Enter')
@@ -180,7 +180,7 @@ test('workspaces: save the open tabs, open them again from Ctrl+K', async () => 
 })
 
 test('workspaces: unsaved command opens as shown, same name refused, replace keeps commands', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Workspaces' }).click()
   const card = settings().getByRole('region', { name: 'Workspace Dev setup' })
   await expect(card).toBeVisible()
@@ -199,7 +199,7 @@ test('workspaces: unsaved command opens as shown, same name refused, replace kee
   await expect.poll(async () => (await tabTitles()).length).toBe(before + 2)
   await expect.poll(allTerminalsText, { timeout: 20000 }).toContain('ws-55-unsaved')
   // Replace with the open tabs: the panes opened from the workspace keep their command.
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Workspaces' }).click()
   await card.getByRole('button', { name: 'Replace with open tabs' }).click()
   await card.getByRole('button', { name: 'Replace', exact: true }).click()
@@ -215,7 +215,7 @@ test('workspaces: unsaved command opens as shown, same name refused, replace kee
 })
 
 test('Features: switching highlights off stops painting new output', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Features' }).click()
   await page.screenshot({ path: path.resolve('test-results/screens/features.png') })
   await openGroup(settings(), 'Terminal')
@@ -224,7 +224,7 @@ test('Features: switching highlights off stops painting new output', async () =>
   await expect(settings().getByRole('status')).toHaveText('Saved')
   await page.keyboard.press('Escape')
   // Windows: a Command Prompt tab; elsewhere a new tab of the default shell.
-  await page.keyboard.press(WIN ? 'Control+Shift+M' : 'Control+T')
+  await page.keyboard.press(WIN ? 'ControlOrMeta+Shift+M' : 'ControlOrMeta+T')
   await page.waitForTimeout(1500)
   await page.keyboard.type('echo ERROR 10.0.0.1')
   await page.keyboard.press('Enter')
@@ -235,8 +235,8 @@ test('Features: switching highlights off stops painting new output', async () =>
 
 test('logs are sealed and recordings play back', async () => {
   // Closing the cmd tab ends its session: its log gets its checksum.
-  await page.keyboard.press('Control+W')
-  await page.keyboard.press('Control+Shift+J')
+  await page.keyboard.press('ControlOrMeta+W')
+  await page.keyboard.press('ControlOrMeta+Shift+J')
   const list = page.getByRole('region', { name: 'Session logs' })
   const done = list.locator('.logs-item', { hasText: WIN ? 'cmd.exe' : 'bash' }).first()
   await expect(done).toBeVisible()
@@ -251,7 +251,7 @@ test('logs are sealed and recordings play back', async () => {
 })
 
 test('SSH keys: create a key in the (private) .ssh folder', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'SSH keys' }).click()
   await settings().getByLabel('File name').fill('id_e2e')
   await settings().getByLabel('Comment').fill('e2e@pc')
@@ -270,7 +270,7 @@ test('a telnet host opens as a terminal', async () => {
   const srv = net.createServer((s) => s.write('Welcome to the switch\r\nlogin: '))
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
   try {
-    await page.keyboard.press('Control+Shift+N')
+    await page.keyboard.press('ControlOrMeta+Shift+N')
     const d = page.getByRole('dialog', { name: 'New host' })
     await d.getByLabel('Type').selectOption('telnet')
     await expect(d.getByText('Telnet sends everything')).toBeVisible()
@@ -292,13 +292,13 @@ test('a telnet host opens as a terminal', async () => {
 })
 
 test('session restore: tabs, splits and folders come back after a restart', async () => {
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await page.waitForTimeout(1500)
   await page.keyboard.type(cdSystem)
   await page.keyboard.press('Enter')
   await expect.poll(lastTerminalText, { timeout: 15000 }).toMatch(systemPromptRe)
   // A layout change saves the session (with the folder just reported).
-  await page.keyboard.press('Control+Shift+ArrowDown')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown')
   await expect(page.locator('.tab-pane.active .xterm')).toHaveCount(2)
   const titles = await tabTitles()
   await page.waitForTimeout(2000)

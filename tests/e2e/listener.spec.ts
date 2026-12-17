@@ -56,7 +56,7 @@ test.afterAll(async () => {
 })
 
 test('listener: open a port, a connection opens a tab with its output', async () => {
-  await page.keyboard.press('Control+Shift+H')
+  await page.keyboard.press('ControlOrMeta+Shift+H')
   const d = page.getByRole('dialog', { name: 'Listener' })
   await expect(d.getByRole('heading', { name: 'Reverse-shell listener' })).toBeVisible()
   // A free ephemeral port.
@@ -96,7 +96,7 @@ test('listener: a port that asks holds the shell until it is accepted or rejecte
   const port = (probe.address() as net.AddressInfo).port
   await new Promise<void>((r) => probe.close(() => r()))
 
-  await page.keyboard.press('Control+Shift+H')
+  await page.keyboard.press('ControlOrMeta+Shift+H')
   const d = page.getByRole('dialog', { name: 'Listener' })
   // The network choice explains the risk before a port is opened.
   await d.getByLabel('Listen on').selectOption('0.0.0.0')
@@ -142,7 +142,7 @@ test('listener off (setting): the dialog does not open', async () => {
   })
   const page2 = await app2.firstWindow()
   await waitForShell(page2)
-  await page2.keyboard.press('Control+Shift+H')
+  await page2.keyboard.press('ControlOrMeta+Shift+H')
   await page2.waitForTimeout(400)
   await expect(page2.getByRole('dialog', { name: 'Listener' })).toHaveCount(0)
   await app2.close()

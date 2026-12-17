@@ -66,14 +66,14 @@ test('flow: echo, splits, close, tabs, exit', async () => {
     )
     .toMatch(/^fuyplex-ok$/m)
 
-  await page.keyboard.press('Control+Shift+ArrowRight')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(xterms()).toHaveCount(2)
-  await page.keyboard.press('Control+Shift+ArrowDown')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown')
   await expect(xterms()).toHaveCount(3)
-  await page.keyboard.press('Control+W')
+  await page.keyboard.press('ControlOrMeta+W')
   await expect(xterms()).toHaveCount(2)
 
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await expect(page.locator('.tab')).toHaveCount(2)
   await expect(xterms()).toHaveCount(1)
   await page.waitForTimeout(2500)
@@ -86,7 +86,7 @@ const SDD = path.resolve('test-results/screens')
 
 test('search: Ctrl+F finds text, Enter/Esc behave', async () => {
   await page.locator('.xterm').first().click()
-  await page.keyboard.press('Control+F')
+  await page.keyboard.press('ControlOrMeta+F')
   const input = page.locator('.search-input')
   await expect(input).toBeFocused()
   await input.fill('fuyplex-ok')
@@ -138,7 +138,7 @@ test('settings: font size persists across restart; light theme', async () => {
   let p: Page
   try {
     ;[a, p] = await launch()
-    await p.keyboard.press('Control+,')
+    await p.keyboard.press('ControlOrMeta+,')
     const dlg = p.getByRole('dialog', { name: 'Settings' })
     await expect(dlg).toBeVisible()
     await p.screenshot({ path: path.join(SDD, 'task-10-settings.png') })

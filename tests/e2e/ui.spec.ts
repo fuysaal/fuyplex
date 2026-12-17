@@ -70,7 +70,7 @@ test.afterAll(async () => {
 
 test('Ctrl+Shift+D resets the terminal', async () => {
   await page.locator('.tab-pane.active .xterm').first().click()
-  await page.keyboard.press('Control+Shift+D')
+  await page.keyboard.press('ControlOrMeta+Shift+D')
   await expect
     .poll(
       () =>
@@ -98,7 +98,7 @@ test('Ctrl+Shift+D resets the terminal', async () => {
 })
 
 test('hosts panel: protocol tags, search, collapse all', async () => {
-  await page.keyboard.press('Control+B')
+  await page.keyboard.press('ControlOrMeta+B')
   const side = page.getByRole('complementary', { name: 'Hosts' })
   await expect(side.locator('.host-item')).toHaveCount(5)
   await expect(side.locator('.proto-badge')).toHaveText(['TEL', 'SSH', 'SSH', 'SSH', 'RDP'])
@@ -206,7 +206,7 @@ test('accent colour: a preset and a custom colour apply after Save', async () =>
       getComputedStyle(document.documentElement).getPropertyValue('--accent-fill').trim()
     )
   const before = await fill()
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   const s = page.getByRole('dialog', { name: 'Settings' })
   await s.getByRole('button', { name: 'Appearance' }).click()
   await expect(s.getByRole('radio', { name: 'Steel' })).toHaveAttribute('aria-checked', 'true')

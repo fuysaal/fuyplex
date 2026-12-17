@@ -58,7 +58,7 @@ const terminalText = (): Promise<string> =>
   })
 
 test('master password: set it, lock, a wrong password is refused, the right one unlocks', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Security' }).click()
   await expect(settings().getByLabel('Master password state')).toHaveText('No master password.')
   await openGroup(settings(), 'Master password')
@@ -78,7 +78,7 @@ test('master password: set it, lock, a wrong password is refused, the right one 
 
   // Ctrl+Alt+L locks; the terminal is covered and does not take keys.
   await page.locator('.tab-pane.active .xterm').first().click()
-  await page.keyboard.press('Control+Alt+L')
+  await page.keyboard.press('ControlOrMeta+Alt+L')
   await expect(lockScreen()).toBeVisible()
   await page.screenshot({ path: path.resolve('test-results/screens/locked.png') })
   await page.keyboard.type('typed-while-locked')
@@ -112,7 +112,7 @@ test('a restart starts locked and opens no terminal until unlocked', async () =>
 })
 
 test('removing the master password turns the lock off again', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Security' }).click()
   await openGroup(settings(), 'Master password')
   await settings().getByLabel('Current master password').fill(MASTER)
@@ -121,7 +121,7 @@ test('removing the master password turns the lock off again', async () => {
   expect(fs.existsSync(path.join(tmp, 'master.json'))).toBe(false)
   await page.keyboard.press('Escape')
   // Nothing is configured now: Ctrl+Alt+L does not lock.
-  await page.keyboard.press('Control+Alt+L')
+  await page.keyboard.press('ControlOrMeta+Alt+L')
   await page.waitForTimeout(500)
   await expect(lockScreen()).toHaveCount(0)
 })

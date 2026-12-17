@@ -94,7 +94,7 @@ test('closing the admin tab ends the broker', async () => {
     return Number(out.trim() || '0')
   }
   expect(await brokers()).toBeGreaterThan(0)
-  await page.keyboard.press('Control+W')
+  await page.keyboard.press('ControlOrMeta+W')
   await expect.poll(brokers, { timeout: 15_000 }).toBe(0)
 })
 
