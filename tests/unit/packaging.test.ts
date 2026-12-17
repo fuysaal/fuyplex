@@ -7,7 +7,7 @@ import { expect, test } from 'vitest'
 test('no platform section of electron-builder.yml sets its own files list', () => {
   const yml = fs.readFileSync(path.resolve('electron-builder.yml'), 'utf8')
   expect(yml).toMatch(/^files:/m)
-  expect(yml).not.toMatch(/^\s+files:/m)
+  expect(yml).not.toMatch(/^[ \t]+files:/m)
 })
 
 // Pageant logins start ssh2's helper program; it cannot run from inside app.asar.
