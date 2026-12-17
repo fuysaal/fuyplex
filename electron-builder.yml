@@ -24,6 +24,8 @@ extraFiles:
   - from: src/renderer/src/assets/fonts
     to: licenses/fonts
     filter: ['LICENSE-*.txt']
+# macOS: node-pty's spawn-helper must stay executable (scripts/after-pack.cjs).
+afterPack: scripts/after-pack.cjs
 asarUnpack:
   - resources/**
   - node_modules/node-pty/**

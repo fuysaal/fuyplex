@@ -25,4 +25,3 @@ test('toAccelerator on macOS: ctrl (⌘ in the recorder) and meta both become Co
     expect(toAccelerator('ctrl+alt+t', 'win32')).toBe('Control+Alt+T')
   }
 })
-

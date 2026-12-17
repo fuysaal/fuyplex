@@ -300,9 +300,9 @@ test('remote edit: a save is uploaded even when the folder watcher misses it (ma
   const remoteFile = path.join(dir, 'remote', 'home', 'missed.conf')
   fs.writeFileSync(remoteFile, 'a=1\n')
   // A watcher that never reports anything, as when FSEvents drops an event.
-  const silent = vi.spyOn(fs, 'watch').mockImplementation(
-    () => ({ close: () => {} }) as unknown as fs.FSWatcher
-  )
+  const silent = vi
+    .spyOn(fs, 'watch')
+    .mockImplementation(() => ({ close: () => {} }) as unknown as fs.FSWatcher)
   const states: string[] = []
   let opened = ''
   const edits = new RemoteEdits(
@@ -314,8 +314,9 @@ test('remote edit: a save is uploaded even when the folder watcher misses it (ma
   try {
     const e = await edits.open('s', session!.remote(), '/home/missed.conf')
     expect(silent).toHaveBeenCalled()
-    fs.writeFileSync(opened, 'a=2\n')
-    await expect.poll(() => fs.readFileSync(remoteFile, 'utf8'), { timeout: 10000 }).toBe('a=2\n')
+    // A different size: some file systems keep the same mtime for writes this close.
+    fs.writeFileSync(opened, 'a=22\n')
+    await expect.poll(() => fs.readFileSync(remoteFile, 'utf8'), { timeout: 10000 }).toBe('a=22\n')
     await expect.poll(() => states.at(-1)).toBe('saved')
     // Nothing changed locally since: no further upload happens.
     const n = states.length

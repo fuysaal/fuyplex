@@ -109,7 +109,7 @@ declare global {
 /** Start failures that need words, not a code. */
 const START_ERRORS: Record<string, string> = {
   SPAWN_FAILED:
-    'Windows could not start this program. Check that it is still installed, then open the tab again.',
+    'The program could not be started. Check that it is still installed, then open the tab again.',
   OPENSSH_MISSING:
     'Windows OpenSSH (ssh.exe) was not found. Add the "OpenSSH Client" optional feature in Windows Settings, or turn off "Connect with Windows OpenSSH" for this host.',
   PROXY_UNSUPPORTED:
