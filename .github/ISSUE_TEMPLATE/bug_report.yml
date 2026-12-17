@@ -1,0 +1,57 @@
+name: Bug report
+description: Something does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security problems go to the **Security** tab (Report a vulnerability), not here.
+        Please remove host names, user names and other private details from screenshots and logs.
+  - type: input
+    id: version
+    attributes:
+      label: Fuyplex version
+      description: Settings → About.
+      placeholder: "0.9.6"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (AppImage)
+        - Linux (.deb)
+        - macOS (Apple Silicon)
+        - macOS (built from source)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-detail
+    attributes:
+      label: OS version or distribution
+      placeholder: "Ubuntu 24.04, macOS 15.2, Windows 11 24H2"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, error text or logs
+      description: Optional. Paste error messages as text if you can.
