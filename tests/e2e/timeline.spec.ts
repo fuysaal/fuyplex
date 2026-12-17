@@ -39,7 +39,7 @@ test('PowerShell commands land in the timeline with duration and exit code (Ctrl
   await page.keyboard.type('Start-Sleep -Milliseconds 1200; Write-Output "a > b"')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(2500)
-  await page.keyboard.press('Control+Shift+Y')
+  await page.keyboard.press('ControlOrMeta+Shift+Y')
   const d = page.getByRole('dialog', { name: 'Command timeline' })
   await expect(d).toBeVisible()
   const failed = d.getByLabel('Command cmd /c exit 3')

@@ -30,10 +30,10 @@ test('Welcome once, then the tour follows what the user does', async () => {
     await expect(tour).toContainText('1 of 6')
     await waitForShell(page)
     await shot(page, 'tour-1.png')
-    await page.keyboard.press('Control+t')
+    await page.keyboard.press('ControlOrMeta+t')
     await expect(tour).toContainText('Split the screen', { timeout: 5000 })
 
-    await page.keyboard.press('Control+Shift+ArrowRight')
+    await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
     await expect(tour).toContainText('Your servers', { timeout: 5000 })
     await shot(page, 'tour-3.png')
 
@@ -44,7 +44,7 @@ test('Welcome once, then the tour follows what the user does', async () => {
 
     await expect(tour).toContainText('Connect in a few keys')
     await page.locator('.xterm').last().click()
-    await page.keyboard.press('Control+k')
+    await page.keyboard.press('ControlOrMeta+k')
     const palette = page.getByRole('dialog', { name: 'Quick connect' })
     await expect(palette).toBeVisible()
     // The card waits while a dialog is open, then goes on.
@@ -65,7 +65,7 @@ test('Welcome once, then the tour follows what the user does', async () => {
     await waitForShell(page)
     await page.waitForTimeout(800)
     await expect(page.getByRole('dialog', { name: 'Welcome to Fuyplex' })).toHaveCount(0)
-    await page.keyboard.press('Control+,')
+    await page.keyboard.press('ControlOrMeta+,')
     const s = page.getByRole('dialog', { name: 'Settings' })
     await s.getByRole('button', { name: 'About', exact: true }).click()
     await s.getByRole('button', { name: 'Start the guided tour' }).click()

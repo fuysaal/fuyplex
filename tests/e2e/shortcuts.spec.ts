@@ -72,14 +72,14 @@ test('Alt+Enter toggles full screen', async () => {
 })
 
 test('Ctrl+Alt+Enter zooms the focused pane and restores', async () => {
-  await page.keyboard.press('Control+Shift+ArrowRight')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(visibleXterms()).toHaveCount(2)
-  await page.keyboard.press('Control+Alt+Enter')
+  await page.keyboard.press('ControlOrMeta+Alt+Enter')
   await expect(visibleXterms()).toHaveCount(1)
   await expect(page.locator('.tab.active .tab-badge')).toHaveAttribute('aria-label', 'Zoomed')
   // Both panes stay mounted (sessions alive).
   await expect(page.locator('.tab-pane.active .xterm')).toHaveCount(2)
-  await page.keyboard.press('Control+Alt+Enter')
+  await page.keyboard.press('ControlOrMeta+Alt+Enter')
   await expect(visibleXterms()).toHaveCount(2)
   await expect(page.locator('.tab-badge')).toHaveCount(0)
 })
@@ -108,7 +108,7 @@ test('Ctrl+C with a selection copies it', async () => {
       window as unknown as { __fuyplexTerms: Map<string, { selectAll(): void }> }
     ).__fuyplexTerms.forEach((t) => t.selectAll())
   )
-  await page.keyboard.press('Control+C')
+  await page.keyboard.press('ControlOrMeta+C')
   await expect
     .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
     .toContain('after-int')

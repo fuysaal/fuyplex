@@ -58,7 +58,7 @@ async function answerDialogs(file: string): Promise<void> {
 }
 
 test('import ~/.ssh/config, export a sealed backup, restore it with passwords', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Import / Export' }).click()
 
   // 1. From ~/.ssh/config: two hosts, the jump host linked.
@@ -128,7 +128,7 @@ test('sync folder: save there, another device changes it, load it back', async (
   const folder = path.join(tmp, 'OneDrive')
   fs.mkdirSync(folder)
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Import / Export' }).click()
   await openGroup(settings(), 'Export')
   await settings().getByLabel('Fuyplex backup (.fuyplex)').check()
@@ -177,7 +177,7 @@ test('other programs: an mRemoteNG file comes in, an Ansible inventory goes out'
   </Node>
 </mrng:Connections>`
   )
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Import / Export' }).click()
   await answerDialogs(xml)
   await openGroup(settings(), 'Import')
@@ -225,7 +225,7 @@ test('password-manager entries come back only when the user keeps them', async (
   )
   const file = path.join(tmp, 'vault.fuyplex')
   await answerDialogs(file)
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Import / Export' }).click()
   await openGroup(settings(), 'Export')
   await settings().getByRole('radio', { name: 'Fuyplex backup (.fuyplex)' }).check()

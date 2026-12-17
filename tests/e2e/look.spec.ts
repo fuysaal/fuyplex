@@ -102,7 +102,7 @@ test('PowerShell 7 listing: folders and scripts get the macOS colours', async ()
 
 test('Command Prompt dir is coloured too', async () => {
   test.skip(!WIN, 'Windows shells')
-  await page.keyboard.press('Control+Shift+M')
+  await page.keyboard.press('ControlOrMeta+Shift+M')
   await page.waitForTimeout(1500)
   await run(`dir "${files}"`)
   await expect
@@ -113,7 +113,7 @@ test('Command Prompt dir is coloured too', async () => {
 })
 
 test('Appearance: font cards and file list colours', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   const dlg = page.getByRole('dialog', { name: 'Settings' })
   await dlg.getByRole('button', { name: 'Appearance' }).click()
   const fonts = dlg.getByRole('radiogroup', { name: 'Font' })

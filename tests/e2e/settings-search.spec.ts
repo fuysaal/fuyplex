@@ -32,7 +32,7 @@ test.afterAll(async () => {
 })
 
 test('typing finds a setting; Enter opens its pane and marks it; Esc clears, then closes', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   const s = page.getByRole('dialog', { name: 'Settings' })
   const box = s.getByRole('searchbox', { name: 'Search settings' })
   await expect(box).toBeFocused()

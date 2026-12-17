@@ -4,6 +4,15 @@
  * Terminal text helpers in the specs lower-case what they read.
  */
 export const WIN = process.platform === 'win32'
+export const MAC = process.platform === 'darwin'
+/** A shortcut as the app shows it: "Ctrl+Alt+9" on Windows / Linux, "⌘+⌥+9" on macOS. */
+export const keyLabel = (label: string): string =>
+  MAC
+    ? label
+        .split('+')
+        .map((k) => ({ Ctrl: '⌘', Alt: '⌥', Shift: '⇧' })[k] ?? k)
+        .join('+')
+    : label
 
 /** Prints `text` (double-quoted, so `sum()` inside it is expanded). */
 export const echo = (text: string): string => (WIN ? `Write-Output "${text}"` : `echo "${text}"`)

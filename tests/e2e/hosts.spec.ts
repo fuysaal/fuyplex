@@ -99,7 +99,7 @@ test('add host, connect with host-key dialog, persist across restart, quick conn
   await launch()
 
   // Add a host through the editor.
-  await page.keyboard.press('Control+B')
+  await page.keyboard.press('ControlOrMeta+B')
   await expect(page.locator('.sidebar')).toBeVisible()
   await page.getByRole('button', { name: 'New host' }).click()
   await page.getByLabel('Name', { exact: true }).fill('test-srv')
@@ -124,7 +124,7 @@ test('add host, connect with host-key dialog, persist across restart, quick conn
   // Restart with the same user data: host persists, known host remembered.
   await quit()
   await launch()
-  await page.keyboard.press('Control+B')
+  await page.keyboard.press('ControlOrMeta+B')
   await expect(hostItem()).toHaveCount(1)
   // Double-click on the middle of the name, as people do: the hover buttons' fade must not eat it.
   // Playwright waits for the sidebar's slide-in to settle first (a position read mid-animation
@@ -138,7 +138,7 @@ test('add host, connect with host-key dialog, persist across restart, quick conn
   // Palette: name + Enter opens a tab (screenshot with sidebar and palette open).
   const tabs = page.locator('.tab')
   const before = await tabs.count()
-  await page.keyboard.press('Control+K')
+  await page.keyboard.press('ControlOrMeta+K')
   await expect(page.getByRole('dialog', { name: 'Quick connect' })).toBeVisible()
   // Before typing: the saved hosts and the way to everything else.
   await expect(page.getByRole('button', { name: /^\/help/ })).toBeVisible()
@@ -155,13 +155,13 @@ test('add host, connect with host-key dialog, persist across restart, quick conn
 })
 
 test('an empty new host shows why it was not saved; a refused connection can be tried again', async () => {
-  await page.keyboard.press('Control+Shift+N')
+  await page.keyboard.press('ControlOrMeta+Shift+N')
   const ed = page.getByRole('dialog', { name: 'New host' })
   await ed.getByLabel('Name', { exact: true }).press('Enter')
   await expect(ed.getByRole('alert')).toBeInViewport()
   await page.keyboard.press('Escape')
 
-  await page.keyboard.press('Control+K')
+  await page.keyboard.press('ControlOrMeta+K')
   await page.keyboard.type('nobody@127.0.0.1:2')
   await page.keyboard.press('Enter')
   const refused = async (): Promise<number> =>

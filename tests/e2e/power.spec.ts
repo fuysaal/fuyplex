@@ -63,12 +63,12 @@ test('palette runs commands with ">" and snippets typed into the terminal', asyn
   await page.keyboard.press('Escape')
 
   await focusTerm()
-  await page.keyboard.press('Control+K')
+  await page.keyboard.press('ControlOrMeta+K')
   await page.keyboard.type('say hel')
   await page.keyboard.press('Enter')
   await expect.poll(allText, { timeout: 10000 }).toContain('snippet-ran-42')
 
-  await page.keyboard.press('Control+K')
+  await page.keyboard.press('ControlOrMeta+K')
   await page.keyboard.type('>split right')
   await page.keyboard.press('Enter')
   await expect(page.locator('.tab-pane.active .xterm')).toHaveCount(2)
@@ -76,7 +76,7 @@ test('palette runs commands with ">" and snippets typed into the terminal', asyn
 
 test('broadcast types into every pane of the tab', async () => {
   await focusTerm()
-  await page.keyboard.press('Control+Shift+B')
+  await page.keyboard.press('ControlOrMeta+Shift+B')
   await expect(page.getByRole('img', { name: 'Broadcasting' })).toBeVisible()
   await page.keyboard.type('echo bc-$((6*7))x')
   await page.keyboard.press('Enter')
@@ -85,7 +85,7 @@ test('broadcast types into every pane of the tab', async () => {
       timeout: 10000
     })
     .toBeGreaterThanOrEqual(2)
-  await page.keyboard.press('Control+Shift+B')
+  await page.keyboard.press('ControlOrMeta+Shift+B')
   await expect(page.getByRole('img', { name: 'Broadcasting' })).toHaveCount(0)
 })
 
@@ -99,7 +99,7 @@ test('OSC 52 sets the clipboard; OSC 9 in a background tab marks it', async () =
 
   await page.keyboard.type(sleepOsc(2, '9;build done'))
   await page.keyboard.press('Enter')
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await expect(page.locator('.titlebar .tab')).toHaveCount(2)
   await expect(
     page.locator('.titlebar .tab').first().getByRole('img', { name: 'Needs attention' })
@@ -114,7 +114,7 @@ test('multi-line paste asks first; declining pastes nothing', async () => {
   await focusTerm()
   await app.evaluate(({ clipboard }) => clipboard.writeText('echo line-one-x\necho line-two-x\n'))
   const ask = page.getByRole('dialog', { name: 'Paste confirmation' })
-  await page.keyboard.press('Control+V')
+  await page.keyboard.press('ControlOrMeta+V')
   await expect(ask).toBeVisible()
   await expect(ask).toContainText('2 lines')
   await expect(ask.locator('.paste-preview')).toContainText('echo line-two-x')
@@ -136,7 +136,7 @@ test('"Do not ask again" pastes and turns the warning off in Settings', async ()
   await focusTerm()
   await app.evaluate(({ clipboard }) => clipboard.writeText('echo once-a-x\necho once-b-x\n'))
   const ask = page.getByRole('dialog', { name: 'Paste confirmation' })
-  await page.keyboard.press('Control+V')
+  await page.keyboard.press('ControlOrMeta+V')
   await ask.getByLabel(/Do not ask again/).check()
   await ask.getByRole('button', { name: 'Paste' }).click()
   await expect(ask).toBeHidden()
@@ -144,12 +144,12 @@ test('"Do not ask again" pastes and turns the warning off in Settings', async ()
 
   // The next multi-line paste goes straight in.
   await app.evaluate(({ clipboard }) => clipboard.writeText('echo twice-a-x\necho twice-b-x\n'))
-  await page.keyboard.press('Control+V')
+  await page.keyboard.press('ControlOrMeta+V')
   await expect.poll(async () => (await allText()).includes('twice-b-x')).toBe(true)
   await expect(ask).toBeHidden()
 
   // Settings shows it off; turn it back on for the tests that follow.
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings()
     .getByRole('button', { name: /Pasting and safety/ })
     .click()
@@ -162,7 +162,7 @@ test('"Do not ask again" pastes and turns the warning off in Settings', async ()
 })
 
 test('colour scheme and session logging from Settings', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Appearance' }).click()
   await settings()
     .getByRole('combobox', { name: /^Terminal colours/ })
@@ -185,12 +185,12 @@ test('colour scheme and session logging from Settings', async () => {
     'rgb(40, 42, 54)'
   )
 
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await focusTerm()
   await page.keyboard.type('echo logged-marker-77')
   await page.keyboard.press('Enter')
   await expect.poll(allText, { timeout: 10000 }).toContain('logged-marker-77')
-  await page.keyboard.press('Control+Shift+W')
+  await page.keyboard.press('ControlOrMeta+Shift+W')
   await expect
     .poll(
       () =>

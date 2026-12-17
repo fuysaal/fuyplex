@@ -55,9 +55,9 @@ test('terminal menu lists installed shells with shortcuts and opens one', async 
 test('Ctrl+Shift+M opens a Command Prompt tab; a split keeps its type', async () => {
   test.skip(!WIN, 'Windows only: Command Prompt')
   await page.locator('.tab-pane.active .xterm').first().click()
-  await page.keyboard.press('Control+Shift+M')
+  await page.keyboard.press('ControlOrMeta+Shift+M')
   await expect.poll(tabTitles).toEqual([expect.stringMatching(/^PowerShell/), 'cmd', 'cmd'])
-  await page.keyboard.press('Control+Shift+ArrowRight')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(page.locator('.tab-pane.active .xterm')).toHaveCount(2)
   await page.keyboard.type('echo %COMSPEC%')
   await page.keyboard.press('Enter')
@@ -100,7 +100,7 @@ test('Linux / macOS: the Shells group lists bash, zsh and fish; zsh reports its 
   await page.keyboard.type('echo zsh-$((6*7)); false')
   await page.keyboard.press('Enter')
   // Exit codes reach the command timeline through the zsh hooks (OSC 133;D).
-  await page.keyboard.press('Control+Shift+Y')
+  await page.keyboard.press('ControlOrMeta+Shift+Y')
   const tl = page.getByRole('dialog', { name: 'Command timeline' })
   await expect(tl).toBeVisible()
   await expect(tl.locator('.exit-bad').first()).toHaveText('1')

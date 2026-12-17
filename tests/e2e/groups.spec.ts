@@ -114,7 +114,7 @@ test('rdp hosts are saved with their type and listed in the palette', async () =
   await d.getByRole('button', { name: 'Cancel' }).click()
 
   await page.locator('.xterm').first().click()
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('ControlOrMeta+k')
   const palette = page.locator('.palette')
   await expect(palette.getByText('web-1')).toBeVisible()
   // RDP hosts open Remote Desktop from the palette too.

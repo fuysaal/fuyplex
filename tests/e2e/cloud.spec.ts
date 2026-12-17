@@ -53,7 +53,7 @@ test.afterAll(async () => {
 })
 
 test('servers from a cloud account become hosts', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   const s = page.getByRole('dialog', { name: 'Settings' })
   await s.getByRole('button', { name: 'Import / Export' }).click()
   await openGroup(s, 'Import')

@@ -16,7 +16,7 @@ test('a risky choice gets a badge and marks its pane; the defaults show none', a
   try {
     const page = await app.firstWindow()
     await waitForShell(page)
-    await page.keyboard.press('Control+,')
+    await page.keyboard.press('ControlOrMeta+,')
     const s = page.getByRole('dialog', { name: 'Settings' })
     const nav = s.getByRole('navigation', { name: 'Settings sections' })
     await expect(s.locator('.risk-badge')).toHaveCount(0)

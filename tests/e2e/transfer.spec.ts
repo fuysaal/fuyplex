@@ -121,7 +121,7 @@ test('rz, sz, trz and tsz move files both ways', async () => {
       } as never),
     port
   )
-  await page.keyboard.press('Control+B')
+  await page.keyboard.press('ControlOrMeta+B')
   await page.locator('.sidebar .host-item', { hasText: 'xfer' }).dblclick()
   await page.waitForTimeout(500)
   await page.getByRole('button', { name: 'Trust and connect' }).click()

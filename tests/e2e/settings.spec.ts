@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { waitForShell } from '../helpers/shellReady'
-import { WIN } from '../helpers/sh'
+import { WIN, keyLabel } from '../helpers/sh'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -40,7 +40,7 @@ const tabs = (): ReturnType<Page['locator']> => page.locator('.titlebar .tab')
 const settings = (): ReturnType<Page['locator']> => page.getByRole('dialog', { name: 'Settings' })
 
 async function openShortcuts(): Promise<void> {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await expect(settings()).toBeVisible()
   await settings().getByRole('button', { name: 'Shortcuts' }).click()
 }
@@ -55,17 +55,17 @@ test('rebinding New tab applies live and the old chord stops working', async () 
   await focusTerm()
   await openShortcuts()
   await settings().getByRole('button', { name: 'Change Ctrl+T for New tab' }).click()
-  await page.keyboard.press('Control+Shift+Q')
+  await page.keyboard.press('ControlOrMeta+Shift+Q')
   await expect(
     settings().getByRole('button', { name: 'Change Ctrl+Shift+Q for New tab' })
   ).toBeVisible()
   await closeSettings()
 
   const before = await tabs().count()
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await page.waitForTimeout(500)
   await expect(tabs()).toHaveCount(before)
-  await page.keyboard.press('Control+Shift+Q')
+  await page.keyboard.press('ControlOrMeta+Shift+Q')
   await expect(tabs()).toHaveCount(before + 1)
 })
 
@@ -89,20 +89,20 @@ test('the rebinding persists across a restart', async () => {
   await launch()
   await focusTerm()
   const before = await tabs().count()
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await page.waitForTimeout(500)
   await expect(tabs()).toHaveCount(before)
-  await page.keyboard.press('Control+Shift+Q')
+  await page.keyboard.press('ControlOrMeta+Shift+Q')
   await expect(tabs()).toHaveCount(before + 1)
 })
 
 test('recording Ctrl+W does not close a pane and shows the conflict', async () => {
-  await page.keyboard.press('Control+Shift+ArrowRight')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(page.locator('.tab-pane.active .xterm:visible')).toHaveCount(2)
   const panes = await page.locator('.xterm').count()
   await openShortcuts()
   await settings().getByRole('button', { name: 'Add shortcut for Rename tab' }).click()
-  await page.keyboard.press('Control+W')
+  await page.keyboard.press('ControlOrMeta+W')
   const row = settings().locator('[data-action="tab.rename"]')
   await expect(row.getByRole('alert')).toContainText('Used by Close pane')
   await row.getByRole('button', { name: 'Cancel' }).click()
@@ -114,7 +114,7 @@ test('recording Ctrl+W does not close a pane and shows the conflict', async () =
 test('recording a taken chord asks before replacing; Cancel keeps both', async () => {
   await openShortcuts()
   await settings().getByRole('button', { name: 'Add shortcut for Split right' }).click()
-  await page.keyboard.press('Control+Shift+Q')
+  await page.keyboard.press('ControlOrMeta+Shift+Q')
   const row = settings().locator('[data-action="pane.splitRight"]')
   await expect(row.getByRole('alert')).toContainText('Used by New tab')
   await row.getByRole('button', { name: 'Cancel' }).click()
@@ -142,7 +142,7 @@ test('Reset all restores Ctrl+T', async () => {
   await expect(settings().getByRole('button', { name: 'Change Ctrl+T for New tab' })).toBeVisible()
   await closeSettings()
   const before = await tabs().count()
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await expect(tabs()).toHaveCount(before + 1)
 })
 
@@ -155,7 +155,7 @@ test('bindings survive switching panes after Reset all', async () => {
   await settings().getByRole('button', { name: 'Reset all to defaults' }).click()
   await page.getByRole('button', { name: 'Reset all', exact: true }).click()
   await settings().getByRole('button', { name: 'Change Ctrl+T for New tab' }).click()
-  await page.keyboard.press('Control+Shift+Q')
+  await page.keyboard.press('ControlOrMeta+Shift+Q')
   await settings().getByRole('button', { name: 'About' }).click()
   await settings().getByRole('button', { name: 'Shortcuts' }).click()
   await expect(
@@ -163,7 +163,7 @@ test('bindings survive switching panes after Reset all', async () => {
   ).toBeVisible()
   await closeSettings()
   const before = await tabs().count()
-  await page.keyboard.press('Control+Shift+Q')
+  await page.keyboard.press('ControlOrMeta+Shift+Q')
   await expect(tabs()).toHaveCount(before + 1)
 })
 
@@ -172,7 +172,7 @@ test('bare keys are refused and Esc dismisses only the conflict prompt', async (
   await settings().getByRole('button', { name: 'Add shortcut for Find', exact: true }).click()
   await page.keyboard.press('a')
   await expect(settings().getByRole('status')).toContainText('Add Ctrl, Alt or Win')
-  await page.keyboard.press('Control+Shift+Q')
+  await page.keyboard.press('ControlOrMeta+Shift+Q')
   const row = settings().locator('[data-action="term.find"]')
   await expect(row.getByRole('alert')).toContainText('Used by New tab')
   await page.keyboard.press('Escape')
@@ -187,21 +187,23 @@ test('per-row Reset explains a default held by another action', async () => {
   await page.getByRole('button', { name: 'Reset all', exact: true }).click()
   // Give Ctrl+T to Split right (confirmed), then reset New tab.
   await settings().getByRole('button', { name: 'Add shortcut for Split right' }).click()
-  await page.keyboard.press('Control+T')
+  await page.keyboard.press('ControlOrMeta+T')
   await settings()
     .locator('[data-action="pane.splitRight"]')
     .getByRole('button', { name: 'Replace' })
     .click()
   const row = settings().locator('[data-action="tab.new"]')
   await row.getByRole('button', { name: 'Reset New tab' }).click()
-  await expect(row.getByRole('status')).toContainText('Ctrl+T is used by Split right, not restored')
+  await expect(row.getByRole('status')).toContainText(
+    `${keyLabel('Ctrl+T')} is used by Split right, not restored`
+  )
   await settings().getByRole('button', { name: 'Reset all to defaults' }).click()
   await page.getByRole('button', { name: 'Reset all', exact: true }).click()
   await closeSettings()
 })
 
 test('the Shell box lists every detected shell even when it already holds one', async () => {
-  await page.keyboard.press('Control+,')
+  await page.keyboard.press('ControlOrMeta+,')
   await expect(settings()).toBeVisible()
   await settings().getByRole('button', { name: 'General', exact: true }).click()
   const shell = settings().getByRole('combobox', { name: 'Shell' })
