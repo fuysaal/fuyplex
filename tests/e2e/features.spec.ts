@@ -11,6 +11,7 @@ import path from 'node:path'
 import net from 'node:net'
 import { waitForShell } from '../helpers/shellReady'
 import { openGroup } from '../helpers/settingsGroups'
+import { writePlainBashHome } from '../helpers/home'
 import { WIN, cdSystem, echo, promptRe, sleepThen, sum, systemPromptRe } from '../helpers/sh'
 
 let app: ElectronApplication
@@ -58,7 +59,7 @@ const allTerminalsText = (): Promise<string> =>
 
 test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-e2e-features-'))
-  fs.mkdirSync(path.join(tmp, 'home'))
+  writePlainBashHome(path.join(tmp, 'home'))
   // Short thresholds so the tests do not wait long; logs in a private folder.
   fs.writeFileSync(
     path.join(tmp, 'settings.json'),

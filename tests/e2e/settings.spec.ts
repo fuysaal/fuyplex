@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { waitForShell } from '../helpers/shellReady'
-import { WIN, keyLabel } from '../helpers/sh'
+import { MAC, WIN, keyLabel } from '../helpers/sh'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -54,10 +54,12 @@ async function closeSettings(): Promise<void> {
 test('rebinding New tab applies live and the old chord stops working', async () => {
   await focusTerm()
   await openShortcuts()
-  await settings().getByRole('button', { name: 'Change Ctrl+T for New tab' }).click()
+  await settings()
+    .getByRole('button', { name: `Change ${keyLabel('Ctrl+T')} for New tab` })
+    .click()
   await page.keyboard.press('ControlOrMeta+Shift+Q')
   await expect(
-    settings().getByRole('button', { name: 'Change Ctrl+Shift+Q for New tab' })
+    settings().getByRole('button', { name: `Change ${keyLabel('Ctrl+Shift+Q')} for New tab` })
   ).toBeVisible()
   await closeSettings()
 
@@ -106,7 +108,9 @@ test('recording Ctrl+W does not close a pane and shows the conflict', async () =
   const row = settings().locator('[data-action="tab.rename"]')
   await expect(row.getByRole('alert')).toContainText('Used by Close pane')
   await row.getByRole('button', { name: 'Cancel' }).click()
-  await expect(settings().locator('[data-action="pane.close"] kbd').first()).toHaveText('Ctrl')
+  await expect(settings().locator('[data-action="pane.close"] kbd').first()).toHaveText(
+    keyLabel('Ctrl')
+  )
   await closeSettings()
   await expect(page.locator('.xterm')).toHaveCount(panes)
 })
@@ -119,9 +123,11 @@ test('recording a taken chord asks before replacing; Cancel keeps both', async (
   await expect(row.getByRole('alert')).toContainText('Used by New tab')
   await row.getByRole('button', { name: 'Cancel' }).click()
   await expect(
-    settings().getByRole('button', { name: 'Change Ctrl+Shift+Q for New tab' })
+    settings().getByRole('button', { name: `Change ${keyLabel('Ctrl+Shift+Q')} for New tab` })
   ).toBeVisible()
-  await expect(row.getByRole('button', { name: /Change Ctrl\+Shift\+N/ })).toHaveCount(0)
+  await expect(row.getByRole('button', { name: `Change ${keyLabel('Ctrl+Shift+N')}` })).toHaveCount(
+    0
+  )
   await closeSettings()
 })
 
@@ -139,7 +145,9 @@ test('Reset all restores Ctrl+T', async () => {
   await openShortcuts()
   await settings().getByRole('button', { name: 'Reset all to defaults' }).click()
   await page.getByRole('button', { name: 'Reset all', exact: true }).click()
-  await expect(settings().getByRole('button', { name: 'Change Ctrl+T for New tab' })).toBeVisible()
+  await expect(
+    settings().getByRole('button', { name: `Change ${keyLabel('Ctrl+T')} for New tab` })
+  ).toBeVisible()
   await closeSettings()
   const before = await tabs().count()
   await page.keyboard.press('ControlOrMeta+T')
@@ -154,12 +162,14 @@ test('bindings survive switching panes after Reset all', async () => {
   await openShortcuts()
   await settings().getByRole('button', { name: 'Reset all to defaults' }).click()
   await page.getByRole('button', { name: 'Reset all', exact: true }).click()
-  await settings().getByRole('button', { name: 'Change Ctrl+T for New tab' }).click()
+  await settings()
+    .getByRole('button', { name: `Change ${keyLabel('Ctrl+T')} for New tab` })
+    .click()
   await page.keyboard.press('ControlOrMeta+Shift+Q')
   await settings().getByRole('button', { name: 'About' }).click()
   await settings().getByRole('button', { name: 'Shortcuts' }).click()
   await expect(
-    settings().getByRole('button', { name: 'Change Ctrl+Shift+Q for New tab' })
+    settings().getByRole('button', { name: `Change ${keyLabel('Ctrl+Shift+Q')} for New tab` })
   ).toBeVisible()
   await closeSettings()
   const before = await tabs().count()
@@ -171,7 +181,9 @@ test('bare keys are refused and Esc dismisses only the conflict prompt', async (
   await openShortcuts()
   await settings().getByRole('button', { name: 'Add shortcut for Find', exact: true }).click()
   await page.keyboard.press('a')
-  await expect(settings().getByRole('status')).toContainText('Add Ctrl, Alt or Win')
+  await expect(settings().getByRole('status')).toContainText(
+    MAC ? 'Add ⌘, ⌥ or ⌃' : `Add Ctrl, Alt or ${WIN ? 'Win' : 'Super'}`
+  )
   await page.keyboard.press('ControlOrMeta+Shift+Q')
   const row = settings().locator('[data-action="term.find"]')
   await expect(row.getByRole('alert')).toContainText('Used by New tab')

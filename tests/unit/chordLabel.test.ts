@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chordLabel, chordParts } from '../../src/renderer/src/keys/chordLabel'
+import { chordLabel, chordParts, modifierHint } from '../../src/renderer/src/keys/chordLabel'
 
 describe('chordParts', () => {
   it('formats modifiers and letters', () => {
@@ -42,5 +42,13 @@ describe('chordParts per platform', () => {
     expect(chordParts('ctrl+shift+t', 'darwin')).toEqual(['⌘', '⇧', 'T'])
     expect(chordParts('alt+meta+t', 'linux')).toEqual(['Alt', 'Super', 'T'])
     expect(chordParts('alt+meta+t', 'win32')).toEqual(['Alt', 'Win', 'T'])
+  })
+})
+
+describe('modifierHint', () => {
+  it('names the modifier keys of each platform', () => {
+    expect(modifierHint('win32')).toBe('Add Ctrl, Alt or Win')
+    expect(modifierHint('linux')).toBe('Add Ctrl, Alt or Super')
+    expect(modifierHint('darwin')).toBe('Add ⌘, ⌥ or ⌃')
   })
 })

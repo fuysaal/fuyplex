@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isCanonicalChord } from '../../../../shared/actions'
+import { modifierHint } from '../../keys/chordLabel'
 import { canonicalizeChord, normalizeChord } from '../../keys/keybindings'
 import { setRecording } from '../../modal'
 
@@ -54,7 +55,7 @@ export default function ChordRecorder(props: Props): React.JSX.Element {
 
   return (
     <span className="recorder" role="status">
-      {hint ? 'Add Ctrl, Alt or Win' : 'Press a key combination'}
+      {hint ? modifierHint() : 'Press a key combination'}
       <small>{props.canRemove ? ' (Esc cancels, Backspace removes)' : ' (Esc cancels)'}</small>
     </span>
   )
