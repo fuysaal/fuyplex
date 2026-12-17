@@ -8,6 +8,7 @@ import {
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { shortHost } from '../../src/shared/prompt'
 import { waitForShell } from '../helpers/shellReady'
 import { WIN, cdSystem, echoPwd, keyLabel, systemPromptRe, whereSystem } from '../helpers/sh'
 
@@ -137,7 +138,7 @@ test('Settings > Prompt: Classic style shows user@host folder % in new terminals
   // A new terminal of the default shell (PowerShell on Windows).
   await page.keyboard.press(WIN ? 'ControlOrMeta+Shift+P' : 'ControlOrMeta+T')
   // The prompt shows the short name (bash \h), as macOS reports "name.local".
-  const host = os.hostname().split('.')[0].toLowerCase()
+  const host = shortHost(os.hostname())
   const user = os.userInfo().username.toLowerCase()
   await expect
     .poll(lastTerminalText, { timeout: 20000 })

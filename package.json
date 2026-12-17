@@ -1,6 +1,6 @@
 {
   "name": "fuyplex",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "Fuyplex — Secure SSH Client & Terminal",
   "main": "./out/main/index.js",
   "author": "Fatih UYSAL",
