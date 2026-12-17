@@ -318,9 +318,13 @@ test('remote edit: a save is uploaded even when the folder watcher misses it (ma
     fs.writeFileSync(opened, 'a=22\n')
     await expect.poll(() => fs.readFileSync(remoteFile, 'utf8'), { timeout: 10000 }).toBe('a=22\n')
     await expect.poll(() => states.at(-1)).toBe('saved')
-    // Nothing changed locally since: no further upload happens.
+    // Nothing changed locally since: the poll opens nothing on the server again.
+    const opens = (): number => sftpRequests.opens.filter((o) => o.path === '/home/missed.conf').length
     const n = states.length
+    const o = opens()
+    expect(o).toBeGreaterThan(0)
     await new Promise((r) => setTimeout(r, 2500))
+    expect(opens()).toBe(o)
     expect(states.length).toBe(n)
     edits.stop(e.id)
   } finally {

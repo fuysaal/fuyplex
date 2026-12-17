@@ -69,7 +69,12 @@ sudo apt install ./Fuyplex-<version>-amd64.deb
 
 ### macOS
 
-macOS builds are experimental — [build from source](#build-from-source).
+The macOS build is **experimental** (Apple Silicon, M1 or later): it passes the full test suite on a macOS CI runner but is not signed or notarized.
+
+1. Download `Fuyplex-<version>-arm64.dmg`, open it and drag Fuyplex to Applications.
+2. macOS blocks the first launch of unsigned apps: right-click Fuyplex → **Open**, or run `xattr -dr com.apple.quarantine /Applications/Fuyplex.app`.
+
+Intel Macs: [build from source](#build-from-source).
 
 ### Verify your download (optional)
 
