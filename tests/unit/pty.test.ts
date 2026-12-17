@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
   createPtySession,
@@ -9,6 +7,7 @@ import {
   which,
   programPath
 } from '../../src/main/sessions/pty'
+import { wslReady } from '../helpers/wsl'
 
 test.runIf(process.platform === 'win32')(
   'powershell roundtrips unicode and exits on close',
@@ -104,10 +103,7 @@ test.runIf(process.platform === 'win32')(
   45000
 )
 
-test.runIf(
-  process.platform === 'win32' &&
-    fs.existsSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wsl.exe'))
-)(
+test.runIf(wslReady())(
   "Fuyplex's prompt in WSL: PS1 wins over ~/.bashrc",
   async () => {
     const { parseTemplate } = await import('../../src/shared/prompt')

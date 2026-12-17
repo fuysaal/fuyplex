@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import { WSL_EXE, wslReady } from '../helpers/wsl'
 import { generateKey, installScript, isKeyName, listKeys } from '../../src/main/sshKeys'
 
 let dir: string
@@ -35,9 +36,9 @@ test('creates ed25519 keys, lists them, never overwrites', () => {
   expect(isKeyName('id_rsa.pub')).toBe(false)
 })
 
-const wsl = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wsl.exe')
+const wsl = WSL_EXE
 
-test.runIf(process.platform === 'win32' && fs.existsSync(wsl))(
+test.runIf(wslReady())(
   'the install script adds a key once with strict permissions (real sh)',
   () => {
     const home = `/tmp/fuyplex-keytest-${process.pid}`
