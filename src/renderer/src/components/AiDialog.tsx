@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Dialog from './Dialog'
 import AgentPanel, { type AgentPane } from './AgentPanel'
-import { licenseMessage } from '../licenseText'
+import { policyMessage } from '../policyText'
 import { extractCommand, type AiMode } from '../../../shared/ai'
 
 interface Props {
@@ -62,7 +62,7 @@ export default function AiDialog({
       (e: unknown) => {
         setBusy(false)
         const code = e instanceof Error ? e.message : ''
-        setError(ERRORS[code] ?? licenseMessage(code) ?? 'The local AI did not answer.')
+        setError(ERRORS[code] ?? policyMessage(code) ?? 'The local AI did not answer.')
       }
     )
   }

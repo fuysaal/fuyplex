@@ -29,7 +29,6 @@ import type { Snapshot, Workspace } from './snapshot'
 import type { UpdateCandidate, UpdateCheck } from './update'
 import type { RdpAudit } from './rdpAudit'
 import type { AiRequest } from './ai'
-import type { LicenseState } from './license'
 import type { TunnelInfo } from './tunnel'
 
 /** Administrator policy as the window sees it (main/policy.ts). */
@@ -98,7 +97,6 @@ export const IPC = {
   windowFullscreenChanged: 'window:fullscreenChanged',
   openExternal: 'shell:openExternal',
   appVersion: 'app:version',
-  licenseGet: 'license:get',
   aiModels: 'ai:models',
   aiAsk: 'ai:ask',
   updateScan: 'update:scan',
@@ -220,9 +218,6 @@ export const ERROR_CODES = [
   'UPDATE_NOT_NEWER',
   'INSPECT_FAILED',
   'NOT_A_FILE',
-  'LICENSE_REQUIRED',
-  'LICENSE_INVALID',
-  'LICENSE_LIMIT',
   'AI_DISABLED',
   'AI_NOT_RUNNING',
   'AI_FAILED',
@@ -341,8 +336,6 @@ export interface FuyplexApi {
   onFullscreenChanged(cb: (fullscreen: boolean) => void): () => void
   openExternal(url: string): void
   getVersion(): Promise<string>
-  /** Edition and build in effect (always the full, free edition). */
-  licenseGet(): Promise<LicenseState>
   /** Round trip in ms of an SSH session; null when not SSH or unknown. */
   sessionLatency(id: string): Promise<number | null>
   /** Port forwards of all open SSH sessions. */

@@ -19,7 +19,6 @@ const FILES: Record<string, string> = {
   'SSH keys': 'KeysPane',
   'Import / Export': 'BackupPane',
   Update: 'UpdatePane',
-  License: 'LicensePane',
   About: 'AboutPane'
 }
 /** The pane's source as one line of text, JSX entities decoded. */

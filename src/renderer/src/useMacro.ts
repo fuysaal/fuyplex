@@ -1,5 +1,3 @@
-import { allows } from '../../shared/license'
-import { licenseMessage } from './licenseText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseMacro, runMacro } from '../../shared/macro'
 import type { Snippet } from '../../shared/types'
@@ -33,13 +31,6 @@ export function useMacro(target: {
   useEffect(() => {
     t.current = target
   })
-  const macrosAllowed = useRef(true)
-  useEffect(() => {
-    void window.fuyplex.licenseGet().then(
-      (st) => (macrosAllowed.current = allows(st.tier, 'macros')),
-      () => {}
-    )
-  }, [])
 
   const run = useCallback((s: Snippet): void => {
     setStatus(null)
@@ -48,10 +39,6 @@ export function useMacro(target: {
       return
     }
     if (busy.current) return
-    if (!macrosAllowed.current) {
-      setStatus({ error: true, text: licenseMessage('LICENSE_REQUIRED')! })
-      return
-    }
     const parsed = parseMacro(s.command)
     const pane = t.current.focused()
     if (!parsed.ok || !pane) {

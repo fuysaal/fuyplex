@@ -1,4 +1,3 @@
-import { requireFeature } from './license'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
@@ -26,7 +25,6 @@ export function registerProjectIpc(projects: ProjectStore, logDir: () => string)
     active: projects.active()?.id ?? null
   }))
   ipcMain.handle(IPC.projectsSave, (_e, p: unknown) => {
-    requireFeature('project')
     return projects.save(p)
   })
   ipcMain.handle(IPC.projectsRemove, (_e, p: unknown) => {

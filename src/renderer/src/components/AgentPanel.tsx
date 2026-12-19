@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { isDangerous, parseAgentReply, plainOutput } from '../../../shared/ai'
 import { looksLikePrompt } from '../commandLog'
-import { licenseMessage } from '../licenseText'
+import { policyMessage } from '../policyText'
 
 export interface AgentPane {
   write(data: string): void
@@ -127,7 +127,7 @@ export default function AgentPanel({
         setThinking(false)
         const code = e instanceof Error ? e.message : ''
         setError(
-          licenseMessage(code) ??
+          policyMessage(code) ??
             (code === 'AI_NOT_RUNNING'
               ? 'Ollama is not running on this PC.'
               : 'The local AI did not answer.')

@@ -1,7 +1,7 @@
 # Linux build + full E2E on a real Ubuntu kernel. Local WSL2 cannot run the
 # refused-connection test (its NAT loopback drops SYNs to a closed port instead
 # of sending RST), so the Linux E2E gate lives here, where 127.0.0.1 refuses
-# normally. Unsigned, like the macOS build. No licence or signing secret is read.
+# normally. Unsigned, like the macOS build. No signing secret is read.
 name: linux
 
 on:
