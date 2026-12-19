@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import Dialog from './Dialog'
-import { licenseMessage } from '../licenseText'
+import { policyMessage } from '../policyText'
 import { VAULT_KINDS, VAULT_LABELS, type VaultKind } from '../../../shared/vault'
 import type { VaultItem } from '../../../shared/vaultItems'
 import type { Host } from '../../../shared/types'
@@ -126,7 +126,7 @@ export default function VaultImport({
         setChosen((c) => new Set([...c].filter((k) => k !== entryOf(i.ref))))
       } catch (e) {
         const code = e instanceof Error ? e.message : ''
-        failed.push(`${i.title}: ${licenseMessage(code) ?? 'invalid host details'}`)
+        failed.push(`${i.title}: ${policyMessage(code) ?? 'invalid host details'}`)
       }
     }
     setBusy(false)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import Dialog from './Dialog'
-import { licenseMessage } from '../licenseText'
+import { policyMessage } from '../policyText'
 import type { ListenerConnection } from '../../../shared/ipc'
 
 interface Props {
@@ -53,7 +53,7 @@ export default function ListenersDialog({ active, onClose, onAttach }: Props): R
       setError(
         c.includes('PORT_IN_USE')
           ? `Port ${n} is already in use`
-          : (licenseMessage(c) ?? 'Could not open the port')
+          : (policyMessage(c) ?? 'Could not open the port')
       )
     })
   }

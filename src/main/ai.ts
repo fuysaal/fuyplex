@@ -1,7 +1,6 @@
 import http from 'node:http'
 import { AI_HOST, MAX_AI_INPUT, systemPrompt, type AiRequest } from '../shared/ai'
 import { IPC } from '../shared/ipc'
-import { requireFeature } from './license'
 
 /**
  * Ollama client. Talks to 127.0.0.1 only (the address is fixed, the port is a setting),
@@ -101,7 +100,6 @@ export function registerAiIpc(
   ipcMain.handle(IPC.aiAsk, async (_e, p: unknown) => {
     const s = settings()
     if (!s.aiEnabled) throw new Error('AI_DISABLED')
-    requireFeature('ai')
     const o = typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : {}
     if (
       (o.mode !== 'command' && o.mode !== 'explain' && o.mode !== 'agent') ||

@@ -138,7 +138,6 @@ export const OPEN_WHILE_LOCKED = new Set([
   'policy:get',
   'keybindings:get',
   'shells:list',
-  'license:get',
   'window:minimize',
   'window:maximize',
   'window:close',

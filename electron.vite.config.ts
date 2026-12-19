@@ -16,8 +16,6 @@ const devCsp = {
 
 export default defineConfig({
   main: {
-    // Licences cover versions built before their updates end.
-    define: { __BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)) },
     // Minify the main process too (electron-vite leaves it unminified by default).
     build: { minify: true }
   },

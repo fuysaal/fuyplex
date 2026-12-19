@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { licenseMessage } from '../licenseText'
+import { policyMessage } from '../policyText'
 import { commandFromLine, commandLog, looksLikePrompt } from '../commandLog'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { SearchAddon } from '@xterm/addon-search'
@@ -579,7 +579,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
           if (disposed) return
           const code = err instanceof Error ? err.message : 'ERROR'
           t.write(
-            `\r\n\x1b[31m[fuyplex] could not start session: ${licenseMessage(code) ?? START_ERRORS[code] ?? code}\x1b[0m\r\n`
+            `\r\n\x1b[31m[fuyplex] could not start session: ${policyMessage(code) ?? START_ERRORS[code] ?? code}\x1b[0m\r\n`
           )
           handleExit(null)
         }
