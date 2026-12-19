@@ -2,7 +2,7 @@
 # so no Mac is needed locally. It also runs the full Playwright E2E suite in a
 # real window on the runner. The build is UNSIGNED and UNNOTARIZED: on first
 # launch macOS asks the user to allow it (right-click > Open). The workflow sees
-# no licence signing key and no other secret — it only compiles and tests.
+# no secret — it only compiles and tests.
 name: mac-experimental
 
 on:
@@ -35,7 +35,7 @@ jobs:
       - name: Build unsigned dmg + zip
         env:
           # No Developer ID on CI: build unsigned instead of failing on a
-          # missing identity. Nothing here reads a licence or signing secret.
+          # missing identity. Nothing here reads a signing secret.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run dist:mac
 

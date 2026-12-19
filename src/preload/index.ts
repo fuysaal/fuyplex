@@ -166,7 +166,6 @@ const api: FuyplexApi = {
   isFullscreen: () => invoke(IPC.windowGetFullscreen),
   openExternal: (url) => ipcRenderer.send(IPC.openExternal, url),
   getVersion: () => invoke(IPC.appVersion),
-  licenseGet: () => invoke(IPC.licenseGet),
   sessionLatency: (id) => invoke(IPC.sessionLatency, { id }),
   tunnelsList: () => invoke(IPC.tunnelsList),
   tunnelsClose: (id) => invoke(IPC.tunnelsClose, { id }),

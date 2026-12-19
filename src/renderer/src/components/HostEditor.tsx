@@ -5,7 +5,7 @@ import VaultImport from './VaultImport'
 import type { VaultItem } from '../../../shared/vaultItems'
 import { draftProblem, draftToRef, refToDraft, type VaultDraft } from './vaultDraft'
 import Dialog from './Dialog'
-import { licenseMessage } from '../licenseText'
+import { policyMessage } from '../policyText'
 import ChordRecorder from './settings/ChordRecorder'
 import { chordParts } from '../keys/chordLabel'
 import { hotkeyClash } from '../hostHotkeys'
@@ -280,7 +280,7 @@ export default function HostEditor({
       (err: unknown) => {
         setBusy(false)
         const code = err instanceof Error ? err.message : ''
-        setError(SAVE_ERRORS[code] ?? licenseMessage(code) ?? 'Could not save')
+        setError(SAVE_ERRORS[code] ?? policyMessage(code) ?? 'Could not save')
       }
     )
   }

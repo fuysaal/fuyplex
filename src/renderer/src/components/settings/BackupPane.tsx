@@ -1,4 +1,4 @@
-import { licenseMessage } from '../../licenseText'
+import { policyMessage } from '../../policyText'
 import { useEffect, useState } from 'react'
 import {
   BACKUP_SECTIONS,
@@ -208,7 +208,7 @@ export default function BackupPane({ onImported }: Props): React.JSX.Element {
                 ? 'Wrong passphrase. Nothing was imported.'
                 : c === 'IMPORT_EXPIRED'
                   ? 'This import waited too long: read the file again'
-                  : (licenseMessage(c) ?? 'The import failed')
+                  : (policyMessage(c) ?? 'The import failed')
           })
         }
       )

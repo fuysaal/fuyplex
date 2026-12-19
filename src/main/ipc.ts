@@ -63,8 +63,6 @@ import { testHooksAllowed } from './testHooks'
 import { defaultLaunch, type ElevatedDeps } from './sessions/elevatedPty'
 import { auditRdp } from './sessions/rdpProbe'
 import { closeTunnel, listTunnels } from './sessions/tunnels'
-import { currentTier, requireFeature } from './license'
-import { allows } from '../shared/license'
 import { ProjectStore } from './store/projects'
 import { inScope } from '../shared/scope'
 
@@ -348,7 +346,7 @@ function sessionLog(
   try {
     const opts = {
       checksum: s.logChecksums,
-      cast: s.castRecording && allows(currentTier(), 'recordings') ? size : null,
+      cast: s.castRecording ? size : null,
       redact: s.redactLogs
     }
     const log = openSessionLog(logFolder(s), label, report, opts)
@@ -588,7 +586,6 @@ export function registerIpc({
   ipcMain.handle(IPC.listenerStart, async (_e, p: unknown) => {
     if (!isObj(p) || typeof p.port !== 'number' || typeof p.bind !== 'string')
       throw new Error('INVALID_ARGS')
-    requireFeature('listener')
     if (!loadSettings(app.getPath('userData')).listenerEnabled) throw new Error('INVALID_ARGS')
     await listener.start(p.port, p.bind, p.ask === true)
   })
@@ -726,7 +723,6 @@ export function registerIpc({
     return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0]
   })
   ipcMain.handle(IPC.workspacesSave, (_e, p: unknown) => {
-    requireFeature('workspaces')
     return workspaces.save(p)
   })
   ipcMain.handle(IPC.workspacesRemove, (_e, p: unknown) => {
@@ -933,11 +929,7 @@ export function registerIpc({
       if (saved.protocol === 'telnet') scopeCheck?.(id, saved.host)
       return { id }
     }
-    let target = sshTarget(p, hosts)
-    const tier = currentTier()
-    if (target.jump && !allows(tier, 'jumpHost')) throw new Error('LICENSE_REQUIRED')
-    const droppedForwards = (target.forwards?.length ?? 0) > 0 && !allows(tier, 'tunnels')
-    if (droppedForwards) target = { ...target, forwards: [] }
+    const target = sshTarget(p, hosts)
     const startIn = optionalDir(p.startIn)
     if (manager.full) throw new Error('SESSION_LIMIT')
     const cfg = loadSettings(app.getPath('userData'))
@@ -969,11 +961,6 @@ export function registerIpc({
     })
     const id = manager.add(session, sl.log, sl.notice)
     sl.bind(id)
-    if (droppedForwards)
-      manager.notice(
-        id,
-        'Port forwarding needs Fuyplex Pro (Settings > License); connected without tunnels.'
-      )
     scopeCheck?.(id, target.host)
     return { id }
   })

@@ -7,7 +7,6 @@ import { createMainWindow } from './window'
 import { loadSettings } from './store/settings'
 import { cleanupStagedUpdates, registerUpdateIpc } from './update'
 import { registerAiIpc } from './ai'
-import { registerLicenseIpc } from './license'
 import { closeListeners, pruneSessionLogs, rdpDeps, registerIpc } from './ipc'
 import { applyGlobalHotkey } from './globalHotkey'
 import { cleanupRdpCredentials } from './sessions/rdp'
@@ -165,7 +164,6 @@ if (!app.requestSingleInstanceLock()) {
     const onboarding = new Onboarding(app.getPath('userData'))
     ipcMain.handle(IPC.onboardingGet, () => onboarding.shouldWelcome())
     ipcMain.handle(IPC.onboardingDone, () => onboarding.done(app.getVersion()))
-    registerLicenseIpc()
     registerAiIpc(ipcMain, () => loadSettings(app.getPath('userData')))
     // The installer copy from the last update has run by now.
     cleanupStagedUpdates()
