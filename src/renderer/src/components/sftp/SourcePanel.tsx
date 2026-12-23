@@ -3,6 +3,7 @@ import type { Host } from '../../../../shared/types'
 import type { FileEntry, Side, SftpStatus } from '../../../../shared/sftp'
 import FilePanel, { type SendKind } from './FilePanel'
 import { terminalFolder } from '../../terminalFolder'
+import { followFolder } from './followFolder'
 import { TerminalIcon } from '../Icons'
 import { joinPath } from './paths'
 import { sourceFromKey, sourceKey, type Source } from './source'
@@ -194,41 +195,36 @@ export default function SourcePanel(props: Props): React.JSX.Element {
   // only while this panel is on screen: when it appears and after Enter in the terminal.
   useEffect(() => {
     if (!follow || busy || !ready || !arrived || termId === null || !sid) return
-    let turn = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    const go = async (): Promise<void> => {
-      const mine = ++turn
-      const told = terminalFolder.last(termId)
-      const path = told ?? (await window.fuyplex.sessionCwd(termId).catch(() => null))
-      if (mine !== turn || !path?.startsWith('/') || path === seen.current) return
-      seen.current = path
-      const before = pathRef.current
-      if (path === before) return
-      // Not readable for the login user (a root terminal): the panel stays where it is.
-      const entries = await window.fuyplex.sftpList(sid, path).catch(() => null)
-      if (mine !== turn || !entries || pathRef.current !== before) return
-      pathRef.current = path
-      setList({ path, entries, error: null })
-    }
+    const follower = followFolder<FileEntry[]>({
+      ask: () => terminalFolder.last(termId) ?? window.fuyplex.sessionCwd(termId).catch(() => null),
+      list: (path) => window.fuyplex.sftpList(sid, path).catch(() => null),
+      here: () => pathRef.current,
+      show: (path, entries) => {
+        pathRef.current = path
+        setList({ path, entries, error: null })
+      },
+      seen
+    })
     let visible = false
     const seenOnScreen = new IntersectionObserver((e) => {
       const now = e[e.length - 1].isIntersecting
-      if (now && !visible) void go()
+      if (now && !visible) void follower.go()
       visible = now
     })
     if (box.current) seenOnScreen.observe(box.current)
     const off = terminalFolder.watch(termId, {
       folder: () => {
-        if (visible) void go()
+        if (visible) void follower.go()
       },
       ran: () => {
         if (!visible || terminalFolder.last(termId) !== null) return
         clearTimeout(timer)
-        timer = setTimeout(() => void go(), AFTER_ENTER_MS)
+        timer = setTimeout(() => void follower.go(), AFTER_ENTER_MS)
       }
     })
     return () => {
-      turn = -1
+      follower.stop()
       clearTimeout(timer)
       seenOnScreen.disconnect()
       off()

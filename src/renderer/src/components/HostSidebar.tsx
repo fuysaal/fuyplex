@@ -1,4 +1,5 @@
 import { chordLabel } from '../keys/chordLabel'
+import { ctrlHeld } from '../keys/keybindings'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MAX_GROUP_NAME, type Host } from '../../../shared/types'
 import { openWhere, type HostOpenIn, type OpenWhere } from '../openWhere'
@@ -214,7 +215,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
   const onItemKey = (e: React.KeyboardEvent<HTMLDivElement>, h: Host): void => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      open(h, openWhere(e.ctrlKey, props.openIn))
+      open(h, openWhere(ctrlHeld(e), props.openIn))
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const list = e.currentTarget.closest('.sidebar')
@@ -353,7 +354,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
                 setQuery('')
               } else if (e.key === 'Enter' && firstMatch) {
                 e.preventDefault()
-                open(firstMatch, openWhere(e.ctrlKey, props.openIn))
+                open(firstMatch, openWhere(ctrlHeld(e), props.openIn))
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()
                 e.currentTarget
@@ -472,7 +473,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
                       setDragging(false)
                       setDropKey(null)
                     }}
-                    onDoubleClick={(e) => open(h, openWhere(e.ctrlKey, props.openIn))}
+                    onDoubleClick={(e) => open(h, openWhere(ctrlHeld(e), props.openIn))}
                     onKeyDown={(e) => onItemKey(e, h)}
                     onContextMenu={(e) => {
                       e.preventDefault()
@@ -508,7 +509,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
                         aria-label={`Connect to ${h.name}`}
                         title="Connect (double-click)"
                         tabIndex={-1}
-                        onClick={(e) => open(h, openWhere(e.ctrlKey, props.openIn))}
+                        onClick={(e) => open(h, openWhere(ctrlHeld(e), props.openIn))}
                       >
                         <PlayIcon size={12} />
                       </button>

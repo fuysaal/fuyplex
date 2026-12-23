@@ -10,7 +10,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { ImageAddon } from '@xterm/addon-image'
 import '@xterm/xterm/css/xterm.css'
-import { matchAction, normalizeChord, type Action } from '../keys/keybindings'
+import { ctrlHeld, matchAction, normalizeChord, type Action } from '../keys/keybindings'
 import { registerSession } from '../sessionRouter'
 import { softNewline } from '../softNewline'
 import { HomePrompt, osc7Host, typedAfter } from '../sshCommand'
@@ -182,7 +182,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     // http(s) only, so javascript:, file: or ms-* links never run.
     t.options.linkHandler = {
       activate: (e, uri) => {
-        if (e.ctrlKey && latest.current.settings.clickableLinks) window.fuyplex.openExternal(uri)
+        if (ctrlHeld(e) && latest.current.settings.clickableLinks) window.fuyplex.openExternal(uri)
       },
       allowNonHttpProtocols: false
     }
@@ -199,7 +199,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     search.current = searchAddon
     t.loadAddon(
       new WebLinksAddon((e, uri) => {
-        if (e.ctrlKey && latest.current.settings.clickableLinks) window.fuyplex.openExternal(uri)
+        if (ctrlHeld(e) && latest.current.settings.clickableLinks) window.fuyplex.openExternal(uri)
       })
     )
     t.open(el)

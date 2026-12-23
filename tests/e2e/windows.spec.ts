@@ -65,7 +65,9 @@ const focusedText = (page: Page): Promise<string> =>
 test('starting Fuyplex again opens a second window; closing it keeps the first', async () => {
   const exe = createRequire(__filename)('electron') as unknown as string
   const opened = app.waitForEvent('window')
-  const again = spawn(exe, ['.'], { env, stdio: 'ignore' })
+  // Playwright starts its own Electron this way too: CI runners have no usable sandbox.
+  const args = process.platform === 'linux' ? ['--no-sandbox', '.'] : ['.']
+  const again = spawn(exe, args, { env, stdio: 'ignore' })
   const second = await opened
   await new Promise((r) => (again.exitCode === null ? again.once('exit', r) : r(null)))
   await second.waitForSelector('.tab-pane.active .xterm')

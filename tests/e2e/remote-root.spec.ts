@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { findTools } from '../../src/main/containers'
+import { echo, sum, WIN } from '../helpers/sh'
 
 const IMAGE = 'fuyplex-e2e-transfer'
 const NAME = 'fuyplex-e2e-root-sshd'
@@ -25,6 +26,9 @@ const dockerOk = ((): boolean => {
     return false
   }
 })()
+
+/** The local shell's prompt at the end of its (trimmed) text; the server's users have their own. */
+const localPrompt = WIN ? />$/ : /(?<!tester@[^\n]*)\$$/
 
 let tmp: string
 let app: ElectronApplication | null = null
@@ -106,7 +110,7 @@ const sshConnections = (): number =>
   Number(run(['exec', NAME, 'sh', '-c', 'cat /proc/[0-9]*/comm | grep -c "^sshd-session"']))
 
 test('ssh <name> connects as root in the pane, a split keeps root and folder, exit goes back', async () => {
-  await expect.poll(last, { timeout: 30000 }).toMatch(/>$/)
+  await expect.poll(last, { timeout: 30000 }).toMatch(localPrompt)
   const local = await last()
   await enter('ssh customer')
   await expect(page.getByRole('dialog', { name: 'New host key' })).toBeVisible({ timeout: 20000 })
@@ -143,7 +147,7 @@ test('ssh <name> connects as root in the pane, a split keeps root and folder, ex
   await expect(page.locator('.terminal-host')).toHaveCount(1)
   await expect.poll(async () => (await texts()).length).toBe(1)
   expect(await last()).toContain(local.split('\n')[0])
-  await enter('echo back-$(1+1)')
+  await enter(echo(`back-${sum(1, 1)}`))
   await expect.poll(last).toMatch(/\nback-2\n/)
   await expect(page.locator('.tab.active')).not.toContainText('Customer')
 })
@@ -184,7 +188,7 @@ test('the way in is shown when the clean start is switched off, and after a wron
     const n = (await texts()).length
     await page.keyboard.press('Control+t')
     await expect.poll(async () => (await texts()).length).toBe(n + 1)
-    await expect.poll(last, { timeout: 30000 }).toMatch(/>$/)
+    await expect.poll(last, { timeout: 30000 }).toMatch(localPrompt)
     await enter('ssh customer')
   }
   const clean = (cleanLogin: boolean): Promise<unknown> =>
@@ -216,7 +220,7 @@ test('Ctrl+C stops a flood at once, and a large paste arrives whole', async () =
   const n = (await texts()).length
   await page.keyboard.press('Control+t')
   await expect.poll(async () => (await texts()).length).toBe(n + 1)
-  await expect.poll(last, { timeout: 30000 }).toMatch(/>$/)
+  await expect.poll(last, { timeout: 30000 }).toMatch(localPrompt)
   await enter('ssh customer')
   await expect.poll(last, { timeout: 30000 }).toMatch(/root@[^\n]*#$/)
 
@@ -295,7 +299,7 @@ const connect = async (name: string): Promise<void> => {
   const n = (await texts()).length
   await page.keyboard.press('Control+t')
   await expect.poll(async () => (await texts()).length).toBe(n + 1)
-  await expect.poll(last, { timeout: 30000 }).toMatch(/>$/)
+  await expect.poll(last, { timeout: 30000 }).toMatch(localPrompt)
   await enter(`ssh ${name}`)
   await expect.poll(last, { timeout: 30000 }).toMatch(/root@[^\n]*#$/)
 }
@@ -346,7 +350,7 @@ test('an SSH tab moves to a new window with its connection, root and folder', as
     await expect.poll(last).toMatch(/tester@[^\n]*\$$/)
     await enter('exit')
     await expect(page.locator('.terminal-host')).toHaveCount(1)
-    await enter('echo back-$(1+1)')
+    await enter(echo(`back-${sum(1, 1)}`))
     await expect.poll(last).toMatch(/\nback-2\n/)
   } finally {
     await page.close().catch(() => undefined)
@@ -369,7 +373,7 @@ test('the history of a server tab comes back after a restart, above its new prom
     await page.waitForSelector('.tab-pane.active .xterm', { timeout: 10000 })
   }
   await launch()
-  await expect.poll(last, { timeout: 30000 }).toMatch(/>$/)
+  await expect.poll(last, { timeout: 30000 }).toMatch(localPrompt)
   await page.keyboard.press('Control+k')
   await page.locator('.palette-input').fill('Customer')
   await page.keyboard.press('Enter')

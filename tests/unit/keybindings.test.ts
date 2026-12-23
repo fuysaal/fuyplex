@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_KEYBINDINGS,
+  ctrlHeld,
   normalizeChord,
   matchAction,
   mergeBindings,
@@ -133,5 +134,15 @@ describe('macOS: ⌘ is the shortcut key, Control goes to the terminal', () => {
   it('Windows and Linux are unchanged', () => {
     expect(normalizeChord(ev('c', { ctrlKey: true }), false)).toBe('ctrl+c')
     expect(normalizeChord(ev('t', { metaKey: true, altKey: true }), false)).toBe('alt+meta+t')
+  })
+})
+
+describe('ctrlHeld', () => {
+  it('is Ctrl everywhere, and Cmd only on macOS', () => {
+    expect(ctrlHeld(ev('Enter', { ctrlKey: true }), false)).toBe(true)
+    expect(ctrlHeld(ev('Enter', { ctrlKey: true }), true)).toBe(true)
+    expect(ctrlHeld(ev('Enter', { metaKey: true }), true)).toBe(true)
+    expect(ctrlHeld(ev('Enter', { metaKey: true }), false)).toBe(false)
+    expect(ctrlHeld(ev('Enter'), true)).toBe(false)
   })
 })

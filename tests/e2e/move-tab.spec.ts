@@ -97,6 +97,11 @@ test('a tab dragged off the bar goes on in a new window, and joins another one a
   await second.screenshot({ path: test.info().outputPath('new-window.png') })
 
   // Its only tab dropped on the first window's bar joins that window; the empty one closes.
+  // On a small screen (the macOS runner) both windows got the same place: show the bar below.
+  const under = await app.browserWindow(second)
+  const top = await first.evaluate(() => window.screenY)
+  await under.evaluate((w, y) => w.setPosition(w.getPosition()[0], y), top + 150)
+  await expect.poll(() => second.evaluate(() => window.screenY)).toBeGreaterThan(top + 100)
   const [a, b] = await Promise.all(
     [first, second].map((p) => p.evaluate(() => ({ x: window.screenX, y: window.screenY })))
   )

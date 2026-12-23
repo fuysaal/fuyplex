@@ -5,6 +5,8 @@ import type { ContainerLists } from '../../../shared/containers'
 import type { Host, Snippet } from '../../../shared/types'
 import type { Action } from '../../../shared/actions'
 import { openWhere, type HostOpenIn, type OpenWhere } from '../openWhere'
+import { chordLabel } from '../keys/chordLabel'
+import { ctrlHeld } from '../keys/keybindings'
 import { readUsage } from '../hostUsage'
 import {
   ContainerIcon,
@@ -172,7 +174,7 @@ export default function CommandPalette({
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const row = rows[sel]
-      if (row) run(row, openWhere(e.ctrlKey, openIn))
+      if (row) run(row, openWhere(ctrlHeld(e), openIn))
     } else if (e.key === 'Tab' && !e.shiftKey && rows[sel] && 'fill' in rows[sel].choice) {
       // "/do" + Tab completes the command, as in a shell.
       e.preventDefault()
@@ -227,7 +229,7 @@ export default function CommandPalette({
               aria-selected={i === sel}
               className={'palette-row' + (i === sel ? ' selected' : '')}
               onMouseMove={() => i !== sel && setMoved(r.key)}
-              onClick={(e) => run(r, openWhere(e.ctrlKey, openIn))}
+              onClick={(e) => run(r, openWhere(ctrlHeld(e), openIn))}
             >
               <RowIcon choice={r.choice} />
               <span className="palette-label">{r.label}</span>
@@ -262,7 +264,7 @@ export default function CommandPalette({
           </button>
         ))}
         <span className="palette-keys">
-          Enter: {openIn === 'tab' ? 'new tab' : 'in this tab'} · Ctrl+Enter:{' '}
+          Enter: {openIn === 'tab' ? 'new tab' : 'in this tab'} · {chordLabel('ctrl+enter')}:{' '}
           {openIn === 'tab' ? 'in this tab' : 'new tab'}
         </span>
       </div>

@@ -1,4 +1,5 @@
 import type { IBufferLine, IDisposable, ILink, Terminal } from '@xterm/xterm'
+import { ctrlHeld } from './keys/keybindings'
 
 export interface FoundPath {
   /** Index in the text of the path's first character, and just past its last. */
@@ -78,7 +79,7 @@ export function attachFileLinks(
           text: p.path,
           range: { start: { x: from.x, y: from.y }, end: { x: to.x + to.width - 1, y: to.y } },
           activate: (e) => {
-            if (e.ctrlKey && enabled()) open(p.path)
+            if (ctrlHeld(e) && enabled()) open(p.path)
           }
         })
       }
