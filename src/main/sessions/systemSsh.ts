@@ -65,8 +65,11 @@ export const PROXY_HELPER_ENV = { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' }
  */
 const unsafe = (v: string): boolean => v.startsWith('-') || /[\s,\0"&|<>^]/.test(v)
 
+/** A server name: also nothing /bin/sh would run, as it may end up in a ProxyCommand. */
+const unsafeHost = (v: string): boolean => unsafe(v) || /[$`'();{}*?!#~\\]/.test(v)
+
 function hop(t: SystemSshTarget): string {
-  if (unsafe(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
+  if (unsafeHost(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
   const host = t.host.includes(':') ? `[${t.host}]` : t.host
   return `${t.username ? t.username + '@' : ''}${host}:${t.port}`
 }
@@ -88,7 +91,7 @@ export function systemSshArgs(
   startIn?: string,
   helper?: ProxyHelper | null
 ): string[] {
-  if (unsafe(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
+  if (unsafeHost(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
   if (t.port < 1 || t.port > 65535 || !Number.isInteger(t.port)) throw new Error('INVALID_ARGS')
   const a: string[] = ['-p', String(t.port)]
   if (t.username) a.push('-l', t.username)
@@ -115,7 +118,7 @@ export function systemSshArgs(
     a.push('-o', `ProxyCommand=${t.proxy.command}`)
   } else if (t.proxy) {
     if (!helper) throw new Error('PROXY_UNSUPPORTED')
-    if (unsafe(t.proxy.host)) throw new Error('INVALID_ARGS')
+    if (unsafeHost(t.proxy.host)) throw new Error('INVALID_ARGS')
     const q = (v: string): string => `"${v}"`
     a.push(
       '-o',
@@ -295,7 +298,7 @@ export function proxyWithoutAskpass(
   const cmd = path.win32.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe')
   // cmd.exe takes a / in the program's path for an option.
   const run = command.trim().replace(/^("[^"]*"|\S+)/, (m) => m.replace(/\//g, '\\'))
-  return `${cmd} /d /c set "SSH_ASKPASS=NUL" & ${run}`
+  return `${cmd} /d /c set "SSH_ASKPASS=NUL" & set "FUYPLEX_ASKPASS_TOKEN=" & set "FUYPLEX_ASKPASS_PIPE=" & ${run}`
 }
 
 /**
@@ -407,9 +410,9 @@ export class AskpassServer {
 /**
  * Turns askpass questions into Fuyplex's password dialog. With `secretFrom` (a password
  * manager), the first hidden question (password or key passphrase) is answered from it;
- * if that fails, or ssh asks again (wrong password), the dialog asks instead. Behind a
- * jump host the jump's ssh asks first: then only the target's own "user@host's password"
- * question gets the secret, so it never goes to the jump server.
+ * if that fails, or ssh asks again (wrong password), the dialog asks instead. A jump host,
+ * also one only the user's ssh config names, asks first: so only a question that names the
+ * target's own user@host gets the secret, or one for a key file without a jump host.
  */
 export function askpassVia(
   t: { host: string; port: number; username?: string; jump?: unknown },
@@ -418,12 +421,16 @@ export function askpassVia(
 ): AskpassAnswer {
   let managerTried = false
   const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const ownPrompt = new RegExp(`^${esc(t.username ?? '')}@${esc(t.host)}'s password:\\s*$`, 'i')
+  // No user set: ssh picks one (its config or the Windows account), the host must still match.
+  const own = `${t.username ? esc(t.username) : '[^@\\s]+'}@${esc(t.host)}`
+  const ownPrompt = new RegExp(`^(${own}'s password:\\s*$|\\(${own}\\) )`, 'i')
+  const keyPrompt = /^Enter passphrase for (key )?['"]?[^\r\n]+:\s*$/i
   return async (q) => {
     const c = classifyAskpass(q)
     if (c.kind === 'refuse') return null
     let note = ''
-    const forTarget = !t.jump || ownPrompt.test(q.prompt.trim() + ' ')
+    const asked = q.prompt.trim() + ' '
+    const forTarget = ownPrompt.test(asked) || (!t.jump && keyPrompt.test(asked))
     if (secretFrom && !c.echo && !managerTried && forTarget && !/\bpin\b/i.test(q.prompt)) {
       managerTried = true
       try {

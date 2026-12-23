@@ -16,7 +16,7 @@ import {
 } from '../../shared/backup'
 import { loadKeybindings, loadSettings } from '../store/settings'
 import { writeJsonAtomic } from '../store/jsonFile'
-import { installedShells, isKnownShell } from '../sessions/pty'
+import { installedShells, isImportableShell } from '../sessions/pty'
 import { applyGlobalHotkey } from '../globalHotkey'
 import type { HostStore } from '../store/hosts'
 import type { SnippetStore } from '../store/snippets'
@@ -431,7 +431,10 @@ export function registerBackupIpc(d: Deps): void {
         const next = mergeSettings(
           cur,
           imported,
-          { shell: (s) => isKnownShell(s, shells), file: (f) => fs.existsSync(f) },
+          {
+            shell: (s) => isImportableShell(s, cur.shell, shells),
+            file: (f) => fs.existsSync(f)
+          },
           warn
         )
         if (JSON.stringify(next) === JSON.stringify(cur)) return false

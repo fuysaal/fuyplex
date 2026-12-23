@@ -98,6 +98,9 @@ describe('seal', () => {
     expect(() =>
       unseal({ ...s, data: Buffer.from('x').toString('base64') }, 'correct horse')
     ).toThrow('BAD_PASSPHRASE')
+    // The tag comes from the file: a shortened one is easier to forge.
+    const tag = Buffer.from(s.tag, 'base64').subarray(0, 4).toString('base64')
+    expect(() => unseal({ ...s, tag }, 'correct horse')).toThrow('BAD_PASSPHRASE')
     expect(() => seal({}, 'short')).toThrow('WEAK_PASSPHRASE')
   })
 })
@@ -761,6 +764,33 @@ describe('proxies in backups', () => {
     })
     expect(hs.find((h) => h.name === 'via-cmd')!.proxy).toBeNull()
     expect(r.warnings.join()).toMatch(/proxy command was left out/)
+  })
+})
+
+describe('a key on a network path in an import', () => {
+  it('is never looked at or kept: that alone would sign in to the server', () => {
+    for (const keyPath of ['\\\\evil\\s\\id', '//evil/s/id', '\\\\?\\UNC\\evil\\s\\id']) {
+      const a = pc('na')
+      a.hosts.save({ ...hostIn({ auth: 'key', keyPath: 'C:\\k\\id' }) })
+      const h = { ...toPortable(a.hosts.list()[0], HOME), keyPath }
+      const pending = {
+        kind: 'Fuyplex backup',
+        bundle: { hosts: [h] },
+        warnings: []
+      } as unknown as Parameters<typeof applyImport>[0]
+      const looked: string[] = []
+      const exists = (f: string): boolean => looked.push(f) > 0
+      preview('t', pending, [], { home: HOME, exists })
+      const b = pc('nb' + keyPath.length)
+      const r = applyImport(
+        pending,
+        { token: 't', sections: ['hosts'], duplicates: 'update', passphrase: null },
+        b.deps({ exists })
+      )
+      expect(looked).toEqual([])
+      expect(b.hosts.list()[0]).toMatchObject({ auth: 'password', keyPath: null })
+      expect(r.warnings.join()).toMatch(/network path/)
+    }
   })
 })
 

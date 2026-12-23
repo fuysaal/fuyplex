@@ -7,6 +7,7 @@ import type { Session } from './types'
 import { createElevatedSession, type ElevatedDeps } from './elevatedPty'
 import { localPath } from './localPath'
 import { isAbsoluteWinPath } from '../../shared/keyPath'
+import { psQuote } from '../../shared/psQuote'
 import type { ShellInfo, ShellKind } from '../../shared/types'
 import { bashPS1, cmdPrompt, powershellPrompt, type Fixed, type Part } from '../../shared/prompt'
 import {
@@ -266,7 +267,6 @@ export function detectShells(
       const tools = win32.join(vs.path, 'Common7', 'Tools')
       const bat = win32.join(tools, 'VsDevCmd.bat')
       const dll = win32.join(tools, 'Microsoft.VisualStudio.DevShell.dll')
-      const q = (s: string): string => `'${s.replace(/'/g, "''")}'`
       if (exists(dll))
         candidates.push({
           id: `vsdevps:${i}`,
@@ -274,7 +274,7 @@ export function detectShells(
           label: `Developer PowerShell (${vs.name})`,
           group: 'Developer',
           kind: 'powershell',
-          prelude: `Import-Module ${q(dll)}; Enter-VsDevShell -VsInstallPath ${q(vs.path)} -SkipAutomaticLocation | Out-Null`,
+          prelude: `Import-Module ${psQuote(dll)}; Enter-VsDevShell -VsInstallPath ${psQuote(vs.path)} -SkipAutomaticLocation | Out-Null`,
           pathsFirst: true,
           paths: [windowsPs]
         })
@@ -422,6 +422,15 @@ function etcShells(): string[] {
 /** A shell setting that can start: a detected terminal id, a program on PATH or a full path. */
 export function isKnownShell(v: string, shells: readonly ShellInfo[]): boolean {
   return shells.some((s) => s.id === v) || isShellResolvable(v, which)
+}
+
+/** A shell named by an imported file: only one found on this PC, never a program path from the file. */
+export function isImportableShell(
+  v: string,
+  current: string | null,
+  shells: readonly ShellInfo[]
+): boolean {
+  return v === current || shells.some((s) => s.id === v || s.value === v)
 }
 
 /** detectShells with the real helpers; remembered for 30 s (wsl -l can take a second). */

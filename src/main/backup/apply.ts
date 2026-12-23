@@ -7,7 +7,7 @@ import type { KnownHosts } from '../store/knownHosts'
 import type { Host, HostInput, Settings } from '../../shared/types'
 import type { BackupSection, ImportPreview, ImportRequest, ImportResult } from '../../shared/backup'
 import { diffBindings, isAction, isCanonicalChord, mergeBindings } from '../../shared/actions'
-import { isAbsoluteLocalPath } from '../../shared/keyPath'
+import { isAbsoluteLocalPath, isNetworkPath } from '../../shared/keyPath'
 import { parseSettingsInput } from '../store/settings'
 import type { Bundle } from './bundle'
 import { localKey, sameConnection, type PortableHost } from './portable'
@@ -37,7 +37,8 @@ export function preview(
   const hosts = b.hosts ?? []
   const missingKeys = hosts.filter((h) => {
     const k = localKey(h.keyPath, o.home)
-    return h.auth === 'key' && k !== null && !o.exists(k)
+    // A network path is never even looked at: that alone would sign in to its server.
+    return h.auth === 'key' && k !== null && (isNetworkPath(k) || !o.exists(k))
   }).length
   const warnings = [...p.warnings]
   if (missingKeys)
@@ -160,6 +161,11 @@ export function applyImport(
       }
       let auth = h.auth
       let keyPath = localKey(h.keyPath, d.home)
+      if (auth === 'key' && keyPath !== null && isNetworkPath(keyPath)) {
+        warn(`${h.name}: its key is on a network path, which is never imported; password login set`)
+        auth = 'password'
+        keyPath = null
+      }
       if (
         auth === 'key' &&
         (keyPath === null || !isAbsoluteLocalPath(keyPath, process.platform === 'win32'))

@@ -445,8 +445,51 @@ describe('names cmd.exe would read as a command', () => {
       'INVALID_ARGS'
     )
   })
+  it.each(['a$(id)', 'a`id`', "a';id;'", 'a;id'])(
+    '%s, which /bin/sh would run, is refused',
+    (bad) => {
+      const helper = proxyHelper('/app/helpers', '/app/fuyplex')
+      const proxy = { type: 'socks5' as const, host: bad, port: 1080 }
+      expect(() => systemSshArgs({ ...base, proxy }, 'sftp', undefined, helper)).toThrow(
+        'INVALID_ARGS'
+      )
+      expect(() => systemSshArgs({ ...base, host: bad }, 'sftp')).toThrow('INVALID_ARGS')
+      expect(() => systemSshArgs({ ...base, jump: { ...base, host: bad } }, 'sftp')).toThrow(
+        'INVALID_ARGS'
+      )
+    }
+  )
+  it('IPv6 and ordinary names stay fine', () => {
+    for (const host of ['::1', 'fe80::1%eth0', 'my_host-1.example.com'])
+      expect(systemSshArgs({ ...base, host }, 'sftp')).toContain(host)
+  })
   it('a Windows domain user is a fine name', () => {
     expect(systemSshArgs({ ...base, username: 'CORP\\ops' }, 'sftp')).toContain('CORP\\ops')
+  })
+})
+
+describe('who gets the password manager secret', () => {
+  const t = { host: 'target', port: 22, username: 'me' }
+  const answer = (prompt: string, jump?: unknown): Promise<string | null> =>
+    askpassVia(
+      { ...t, jump },
+      { secret: async () => 'dialog' },
+      async () => 'manager'
+    )({
+      prompt,
+      hint: null
+    } as never)
+  it('a jump host only the ssh config names does not', async () => {
+    expect(await answer("me@jumphost's password: ")).toBe('dialog')
+    expect(await answer('(me@jumphost) Password: ')).toBe('dialog')
+    expect(await answer("(me@jumphost) me@target's password: ")).toBe('dialog')
+    expect(await answer('Password: ')).toBe('dialog')
+  })
+  it('the server itself and a key file do', async () => {
+    expect(await answer("me@target's password: ")).toBe('manager')
+    expect(await answer('(me@target) Password: ')).toBe('manager')
+    expect(await answer("Enter passphrase for key 'C:\\\\k\\\\id': ")).toBe('manager')
+    expect(await answer("Enter passphrase for key 'C:\\\\k\\\\id': ", {})).toBe('dialog')
   })
 })
 
@@ -454,10 +497,10 @@ describe('an ssh inside ProxyCommand', () => {
   it('starts without askpass, whatever the command is called: a script may run ssh', () => {
     const env = { SystemRoot: 'C:\\Windows' }
     expect(proxyWithoutAskpass('C:/Win/ssh.exe -W %h:%p a/b', env)).toBe(
-      'C:\\Windows\\System32\\cmd.exe /d /c set "SSH_ASKPASS=NUL" & C:\\Win\\ssh.exe -W %h:%p a/b'
+      'C:\\Windows\\System32\\cmd.exe /d /c set "SSH_ASKPASS=NUL" & set "FUYPLEX_ASKPASS_TOKEN=" & set "FUYPLEX_ASKPASS_PIPE=" & C:\\Win\\ssh.exe -W %h:%p a/b'
     )
     expect(proxyWithoutAskpass('C:\\tools\\hop.cmd %h %p', env)).toBe(
-      'C:\\Windows\\System32\\cmd.exe /d /c set "SSH_ASKPASS=NUL" & C:\\tools\\hop.cmd %h %p'
+      'C:\\Windows\\System32\\cmd.exe /d /c set "SSH_ASKPASS=NUL" & set "FUYPLEX_ASKPASS_TOKEN=" & set "FUYPLEX_ASKPASS_PIPE=" & C:\\tools\\hop.cmd %h %p'
     )
   })
   it("Fuyplex's own proxy helper asks nothing and starts as it is", () => {
@@ -589,6 +632,15 @@ describe('askpass with a password manager', () => {
     expect(await ask({ prompt: "root@h's password: ", confirm: false })).toBe('from-vault')
     expect(ui).not.toHaveBeenCalled()
     expect(await ask({ prompt: "root@h's password: ", confirm: false })).toBe('typed')
+  })
+
+  test('without a user name another host still gets nothing', async () => {
+    const ui = vi.fn(async () => 'typed')
+    const from = vi.fn(async () => 'from-vault')
+    const ask = askpassVia(t, { secret: ui }, from)
+    expect(await ask({ prompt: "root@other's password: ", confirm: false })).toBe('typed')
+    expect(await ask({ prompt: "root@x@h.evil's password: ", confirm: false })).toBe('typed')
+    expect(from).not.toHaveBeenCalled()
   })
 
   test('a manager failure falls back to the dialog and says why', async () => {

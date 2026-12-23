@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import {
   createPtySession,
   detectShells,
+  isImportableShell,
   isShellResolvable,
   remembered,
   withAnswers,
@@ -9,6 +10,7 @@ import {
   which,
   programPath
 } from '../../src/main/sessions/pty'
+import type { ShellInfo } from '../../src/shared/types'
 import { wslReady } from '../helpers/wsl'
 
 test.runIf(process.platform === 'win32')(
@@ -468,5 +470,18 @@ describe('looking for shells without holding up the app', () => {
     const list = remembered(make, 100, () => 0)
     await expect(list()).rejects.toThrow('no')
     expect(await list()).toBe('ok')
+  })
+})
+
+describe('a shell named by an imported file', () => {
+  const shells = [{ id: 'pwsh', value: 'C:\\PS\\pwsh.exe', label: 'PowerShell' }] as ShellInfo[]
+  test('one found here or already chosen is taken', () => {
+    expect(isImportableShell('pwsh', null, shells)).toBe(true)
+    expect(isImportableShell('C:\\PS\\pwsh.exe', null, shells)).toBe(true)
+    expect(isImportableShell('D:\\my\\sh.exe', 'D:\\my\\sh.exe', shells)).toBe(true)
+  })
+  test('any other program is not, even one that exists', () => {
+    expect(isImportableShell(process.execPath, null, shells)).toBe(false)
+    expect(isImportableShell('\\\\evil\\s\\x.exe', 'pwsh', shells)).toBe(false)
   })
 })
