@@ -333,6 +333,8 @@ describe('Fuyplex backup', () => {
           auth: 'key',
           keyPath: 'C:\\Users\\alice\\.ssh\\id_app',
           secret: 'keypass',
+          elevate: 'su',
+          rootSecret: 'r00tpw',
           jumpHostId: jump.id,
           hotkey: 'ctrl+alt+1'
         })
@@ -353,6 +355,7 @@ describe('Fuyplex backup', () => {
           hosts: a.hosts.list(),
           groups: a.hosts.listGroups(),
           secret: (id) => a.hosts.getSecret(id),
+          rootSecret: (id) => a.hosts.getRootSecret(id),
           settings: { ...DEFAULT_SETTINGS, logDir: 'D:\\logs' },
           keybindings: {},
           snippets: a.snippets.list(),
@@ -370,6 +373,7 @@ describe('Fuyplex backup', () => {
       const text = JSON.stringify(bundle)
       expect(text).not.toContain('jpw')
       expect(text).not.toContain('keypass')
+      expect(text).not.toContain('r00tpw')
       expect(text).toContain('~\\\\.ssh\\\\id_app')
       expect(bundle.settings).not.toHaveProperty('logDir')
 
@@ -407,6 +411,9 @@ describe('Fuyplex backup', () => {
       expect(na.keyPath).toBe('C:\\Users\\bob\\.ssh\\id_app')
       expect(na.hotkey).toBe('ctrl+alt+1')
       expect(b.hosts.getSecret(na.id)).toBe('keypass')
+      expect(na).toMatchObject({ elevate: 'su', hasRootSecret: true })
+      expect(b.hosts.getRootSecret(na.id)).toBe('r00tpw')
+      expect(b.hosts.getRootSecret(nj.id)).toBeNull()
       expect(b.hosts.getSecret(nj.id)).toBe('jpw')
       expect(b.hosts.listGroups()).toEqual(expect.arrayContaining(['Prod', 'Empty']))
       expect(b.snippets.list()[0].command).toBe('tail -f /var/log/syslog')
@@ -433,6 +440,7 @@ describe('Fuyplex backup', () => {
       expect(upd).toMatchObject({ added: 0, updated: 2 })
       // No passphrase: the passwords saved here stay.
       expect(b.hosts.getSecret(na.id)).toBe('keypass')
+      expect(b.hosts.getRootSecret(na.id)).toBe('r00tpw')
       expect(upd.warnings.join()).toMatch(/left out/)
     }
   )
@@ -446,6 +454,7 @@ describe('Fuyplex backup', () => {
         hosts: a.hosts.list(),
         groups: [],
         secret: (id) => a.hosts.getSecret(id),
+        rootSecret: (id) => a.hosts.getRootSecret(id),
         settings: {},
         keybindings: {},
         snippets: [],
@@ -487,6 +496,40 @@ describe('Fuyplex backup', () => {
     expect(parseBundle(JSON.stringify(bad)).dropped).toBe(1)
   })
 
+  it('"After login" follows the file; a backup from before it existed changes nothing', () => {
+    const a = pc('a')
+    a.hosts.save(hostIn({ elevate: null }))
+    const bundle = buildBundle(
+      {
+        hosts: a.hosts.list(),
+        groups: [],
+        secret: () => null,
+        rootSecret: () => null,
+        settings: {},
+        keybindings: {},
+        snippets: [],
+        workspaces: [],
+        knownHosts: []
+      },
+      { sections: ['hosts'], passphrase: null, home: HOME, app: '', now: new Date() }
+    )
+    const old = JSON.parse(JSON.stringify(bundle))
+    delete old.hosts[0].elevate
+    const b = pc('b')
+    b.hosts.save(hostIn({ elevate: 'su' }))
+    const read = (file: unknown): string | null => {
+      applyImport(
+        { kind: '', bundle: parseBundle(JSON.stringify(file)).bundle, warnings: [] },
+        { token: 't', sections: ['hosts'], duplicates: 'update', passphrase: null },
+        b.deps()
+      )
+      expect(b.hosts.list()).toHaveLength(1)
+      return b.hosts.list()[0].elevate
+    }
+    expect(read(old)).toBe('su')
+    expect(read(bundle)).toBeNull()
+  })
+
   it('Kerberos hosts: GSSAPIAuthentication in an SSH config, both ways', () => {
     const f = parseSshConfig(
       'Host ad\n  HostName ad.corp.example\n  GSSAPIAuthentication yes\n' +
@@ -513,6 +556,7 @@ describe('Fuyplex backup', () => {
         hosts: a.hosts.list(),
         groups: [],
         secret: (id) => a.hosts.getSecret(id),
+        rootSecret: (id) => a.hosts.getRootSecret(id),
         settings: {},
         keybindings: {},
         snippets: [],
@@ -692,6 +736,7 @@ describe('proxies in backups', () => {
         hosts: a.hosts.list(),
         groups: a.hosts.listGroups(),
         secret: (id) => a.hosts.getSecret(id),
+        rootSecret: (id) => a.hosts.getRootSecret(id),
         settings: DEFAULT_SETTINGS,
         keybindings: {},
         snippets: [],

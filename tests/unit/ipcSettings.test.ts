@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi, afterEach } from 'vitest'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { WIN } from '../helpers/sh'
@@ -10,10 +11,11 @@ const RESOLVABLE_SHELL = WIN ? 'cmd' : 'sh'
 
 const handlers = new Map<string, (e: unknown, p: unknown) => unknown>()
 let userData = ''
+let importFile = ''
 vi.mock('electron', () => ({
-  app: { getPath: () => userData, getVersion: () => '9.9.9' },
-  BrowserWindow: {},
-  dialog: {},
+  app: { getPath: () => userData, getVersion: () => '9.9.9', getAppPath: () => process.cwd() },
+  BrowserWindow: { fromWebContents: () => null, getFocusedWindow: () => null },
+  dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [importFile] }) },
   shell: { openPath: vi.fn(async () => '') },
   ipcMain: {
     handle: (ch: string, fn: (e: unknown, p: unknown) => unknown) => handlers.set(ch, fn),
@@ -25,8 +27,11 @@ vi.mock('../../src/main/sessions/pty', async (orig) => ({
   which: (n: string) => n === 'cmd'
 }))
 
-import { registerIpc } from '../../src/main/ipc'
+import { closeListeners, registerIpc } from '../../src/main/ipc'
+import { registerPasswordManagerIpc } from '../../src/main/pwmanager/ipc'
+import { setPolicyForTest } from '../../src/main/policy'
 import { IPC } from '../../src/shared/ipc'
+import { DEFAULT_SETTINGS } from '../../src/shared/settingsDefaults'
 
 const base = { fontFamily: 'Consolas', fontSize: 14, theme: 'dark' as const }
 
@@ -37,21 +42,44 @@ beforeEach(() => {
 })
 afterEach(() => fs.rmSync(userData, { recursive: true, force: true }))
 
-test('settings:save rejects an unresolvable shell with SHELL_NOT_FOUND', () => {
+test('settings:save rejects an unresolvable shell with SHELL_NOT_FOUND', async () => {
   const save = handlers.get(IPC.settingsSave)!
-  expect(() => save({}, { ...base, shell: 'typo' })).toThrow('SHELL_NOT_FOUND')
+  await expect(save({}, { ...base, shell: 'typo' })).rejects.toThrow('SHELL_NOT_FOUND')
   expect(fs.existsSync(path.join(userData, 'settings.json'))).toBe(false)
 })
 
-test('settings:save accepts null and resolvable shells', () => {
+test('settings:save accepts null and resolvable shells', async () => {
   const save = handlers.get(IPC.settingsSave)!
-  expect(save({}, { ...base, shell: null })).toMatchObject({ shell: null })
-  expect(save({}, { ...base, shell: RESOLVABLE_SHELL })).toMatchObject({ shell: RESOLVABLE_SHELL })
+  expect(await save({}, { ...base, shell: null })).toMatchObject({ shell: null })
+  expect(await save({}, { ...base, shell: RESOLVABLE_SHELL })).toMatchObject({
+    shell: RESOLVABLE_SHELL
+  })
 })
 
 test('keybindings:open seeds a missing file with {}', async () => {
   await handlers.get(IPC.keybindingsOpen)!({}, undefined)
   expect(fs.readFileSync(path.join(userData, 'keybindings.json'), 'utf8').trim()).toBe('{}')
+})
+
+test('settings:openFile writes a missing file in full and keeps an existing one', async () => {
+  const f = path.join(userData, 'settings.json')
+  fs.rmSync(f, { force: true })
+  await handlers.get(IPC.settingsOpenFile)!({}, undefined)
+  expect(JSON.parse(fs.readFileSync(f, 'utf8'))).toMatchObject({
+    fontSize: 14,
+    screenReader: false
+  })
+  fs.writeFileSync(f, '{"fontSize":20}')
+  await handlers.get(IPC.settingsOpenFile)!({}, undefined)
+  expect(fs.readFileSync(f, 'utf8')).toBe('{"fontSize":20}')
+})
+
+test('settings:openFile does not write policy values as choices of the user', async () => {
+  setPolicyForTest({ requireLock: true, sessionLogFolder: 'D:\\Logs' })
+  await handlers.get(IPC.settingsOpenFile)!({}, undefined)
+  setPolicyForTest(null)
+  const file = fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')
+  expect(JSON.parse(file)).toEqual(JSON.parse(JSON.stringify(DEFAULT_SETTINGS)))
 })
 
 test('keybindings:save writes the diff and returns the merged map', () => {
@@ -89,9 +117,98 @@ test('app:version returns the app version', () => {
   expect(handlers.get(IPC.appVersion)!({}, undefined)).toBe('9.9.9')
 })
 
-test('session:createLocal rejects unknown terminal types', () => {
+test('session:createLocal rejects unknown terminal types', async () => {
   const create = handlers.get(IPC.createLocal)!
   // Ids are checked for shape here and against the installed terminals afterwards.
-  expect(() => create({}, { cols: 80, rows: 24, shell: 'C:\\evil.exe' })).toThrow('INVALID_ARGS')
-  expect(() => create({}, { cols: 80, rows: 24, shell: 'wsl:-d' })).toThrow('INVALID_ARGS')
+  await expect(create({}, { cols: 80, rows: 24, shell: 'C:\\evil.exe' })).rejects.toThrow(
+    'INVALID_ARGS'
+  )
+  await expect(create({}, { cols: 80, rows: 24, shell: 'wsl:-d' })).rejects.toThrow('INVALID_ARGS')
+})
+
+test('a switched-off feature is refused by the main process too, not only hidden', async () => {
+  const save = handlers.get(IPC.settingsSave)!
+  await save({}, { ...base, shell: null, containersEnabled: false, sftpEnabled: false })
+  expect(await handlers.get(IPC.containersList)!({}, {})).toMatchObject({
+    docker: { installed: false, items: [] },
+    k8s: { installed: false }
+  })
+  const target = { kind: 'docker', engine: 'docker', id: 'a'.repeat(12), name: 'web' }
+  const open = async (): Promise<unknown> =>
+    handlers.get(IPC.createContainer)!({}, { target, cols: 80, rows: 24 })
+  await expect(open()).rejects.toThrow('FEATURE_OFF')
+  handlers.clear()
+  registerIpc({ sftp: {} } as never)
+  const sftp = async (): Promise<unknown> => handlers.get(IPC.sftpOpen)!({}, { hostId: 'h1' })
+  await expect(sftp()).rejects.toThrow('FEATURE_OFF')
+})
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const s = net.createServer()
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as net.AddressInfo
+      s.close(() => resolve(port))
+    })
+  })
+const openPorts = (): unknown =>
+  (handlers.get(IPC.listenerList)!({}, undefined) as { ports: unknown }).ports
+
+test('switching the listener off closes its open ports', async () => {
+  const save = handlers.get(IPC.settingsSave)!
+  await save({}, { ...base, shell: null, listenerEnabled: true })
+  const port = await freePort()
+  await handlers.get(IPC.listenerStart)!({}, { port, bind: '127.0.0.1' })
+  try {
+    await save({}, { ...base, shell: null, listenerEnabled: true, fontSize: 15 })
+    expect(openPorts()).toEqual([{ port, bind: '127.0.0.1' }])
+    await save({}, { ...base, shell: null, listenerEnabled: false })
+    expect(openPorts()).toEqual([])
+  } finally {
+    closeListeners()
+  }
+})
+
+test('settings from a backup switch the listener off as well', async () => {
+  handlers.clear()
+  const none = { list: () => [], listGroups: () => [] }
+  registerIpc({ hosts: none, snippets: none, workspaces: none, knownHosts: none } as never)
+  await handlers.get(IPC.settingsSave)!({}, { ...base, shell: null, listenerEnabled: true })
+  const port = await freePort()
+  await handlers.get(IPC.listenerStart)!({}, { port, bind: '127.0.0.1' })
+  try {
+    importFile = path.join(userData, 'other-pc.fuyplex')
+    const settings = { ...DEFAULT_SETTINGS, listenerEnabled: false }
+    fs.writeFileSync(
+      importFile,
+      JSON.stringify({ format: 'fuyplex-backup', version: 1, created: '', app: '', settings })
+    )
+    const pv = (await handlers.get(IPC.backupRead)!({}, { source: 'file' })) as { token: string }
+    await handlers.get(IPC.backupApply)!(
+      {},
+      { token: pv.token, sections: ['settings'], duplicates: 'skip', passphrase: null }
+    )
+    expect(openPorts()).toEqual([])
+  } finally {
+    closeListeners()
+  }
+}, 20000)
+
+test('password managers that are switched off are not started', async () => {
+  const managers = { fetch: vi.fn(async () => 'pw'), items: vi.fn(async () => []) }
+  let on = false
+  registerPasswordManagerIpc({ handle: (ch: string, fn: never) => handlers.set(ch, fn) } as never, {
+    managers: managers as never,
+    agentKind: () => 'auto',
+    enabled: () => on
+  })
+  const ref = { kind: 'bitwarden', item: 'web' }
+  const off = { ok: false, error: expect.stringContaining('turned off') }
+  expect(await handlers.get(IPC.pwmTest)!({}, ref)).toEqual(off)
+  expect(await handlers.get(IPC.pwmItems)!({}, ref)).toEqual(off)
+  expect(managers.fetch).not.toHaveBeenCalled()
+  expect(managers.items).not.toHaveBeenCalled()
+  on = true
+  expect(await handlers.get(IPC.pwmTest)!({}, ref)).toEqual({ ok: true, length: 2 })
+  expect(await handlers.get(IPC.pwmItems)!({}, ref)).toEqual({ ok: true, items: [] })
 })

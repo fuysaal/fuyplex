@@ -1,4 +1,5 @@
 import type { Host, Snippet } from '../../shared/types'
+import { rootSecretKey } from '../store/hosts'
 import type { BackupSection } from '../../shared/backup'
 import { isWorkspace, type Workspace } from '../../shared/snapshot'
 import { isPortableHost, safeForExport, toPortable, type PortableHost } from './portable'
@@ -29,6 +30,7 @@ export interface BundleState {
   hosts: Host[]
   groups: string[]
   secret(id: string): string | null
+  rootSecret(id: string): string | null
   settings: object
   keybindings: Record<string, unknown>
   snippets: Snippet[]
@@ -56,9 +58,10 @@ export function buildBundle(
     if (o.passphrase !== null) {
       const secrets: Record<string, string> = {}
       for (const h of st.hosts) {
-        if (!h.hasSecret) continue
-        const s = st.secret(h.id)
+        const s = h.hasSecret ? st.secret(h.id) : null
         if (s !== null) secrets[h.id] = s
+        const root = h.hasRootSecret ? st.rootSecret(h.id) : null
+        if (root !== null) secrets[rootSecretKey(h.id)] = root
       }
       b.secrets = seal(secrets, o.passphrase)
     }

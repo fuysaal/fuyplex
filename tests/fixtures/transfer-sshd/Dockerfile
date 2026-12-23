@@ -2,7 +2,7 @@
 # by tests/e2e/transfer.spec.ts; the password is only for this throw-away container.
 FROM debian:stable-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-server lrzsz python3 python3-pip \
+ && apt-get install -y --no-install-recommends openssh-server sudo tmux lrzsz python3 python3-pip \
  && (apt-get install -y --no-install-recommends trzsz || pip3 install --break-system-packages trzsz-svr) \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd \

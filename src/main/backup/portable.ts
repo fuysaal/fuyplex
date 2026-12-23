@@ -5,12 +5,14 @@ import {
   PROTOCOLS,
   PROTOCOL_AUTH,
   isComPort,
+  isElevation,
   isHostTag,
   isProxySpec,
   isSerialSettings,
   type AuthKind,
   type Forward,
   type Host,
+  type Elevation,
   type HostTag,
   type ProxySpec,
   type Protocol,
@@ -52,6 +54,8 @@ export interface PortableHost {
   proxy?: ProxySpec | null
   /** Password manager entry (a reference, never the password); absent before them. */
   vault?: VaultRef | null
+  /** Become root after the login; absent in backups from before it. */
+  elevate?: Elevation | null
 }
 
 /** C:\Users\me\.ssh\id → ~\.ssh\id (other paths unchanged). */
@@ -87,7 +91,8 @@ export function toPortable(h: Host, home: string): PortableHost {
     serial: h.serial ? { ...h.serial } : null,
     tag: h.tag,
     proxy: h.proxy,
-    vault: h.vault ? { ...h.vault } : null
+    vault: h.vault ? { ...h.vault } : null,
+    elevate: h.elevate
   }
 }
 
@@ -120,6 +125,7 @@ export function isPortableHost(v: unknown): v is PortableHost {
     (h.tag === undefined || h.tag === null || isHostTag(h.tag)) &&
     (h.proxy === undefined || h.proxy === null || isProxySpec(h.proxy)) &&
     (h.vault === undefined || h.vault === null || isVaultRef(h.vault)) &&
+    (h.elevate === undefined || h.elevate === null || isElevation(h.elevate)) &&
     (h.protocol === 'serial' ? isComPort(h.host) && isSerialSettings(h.serial) : h.serial === null)
   )
 }

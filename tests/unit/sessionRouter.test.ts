@@ -10,14 +10,17 @@ type DataCb = (id: string, d: string) => void
 type ExitCb = (id: string, c: number | null) => void
 
 let emitData: DataCb
+let reported: [string, number][]
 let emitExit: ExitCb
 let mod: typeof import('../../src/renderer/src/sessionRouter')
 
 beforeEach(async () => {
   vi.useFakeTimers()
   vi.resetModules()
+  reported = []
   ;(globalThis as unknown as { window: unknown }).window = {
     fuyplex: {
+      sessionShown: (id: string, n: number) => reported.push([id, n]),
       onData: (cb: DataCb) => {
         emitData = cb
         return () => {}
@@ -110,5 +113,31 @@ describe('sessionRouter', () => {
     emitData('a', 'x')
     expect(second.log).toEqual(['d:x'])
     expect(first.log).toEqual([])
+  })
+
+  it('reports output once it is on screen, in parts', () => {
+    const waiting: (() => void)[] = []
+    mod.registerSession('a', { data: (_d, shown) => waiting.push(shown), exit: () => {} })
+    emitData('a', 'x'.repeat(40 * 1024))
+    emitData('a', 'x'.repeat(40 * 1024))
+    expect(reported).toEqual([])
+    waiting[0]()
+    expect(reported).toEqual([])
+    waiting[1]()
+    expect(reported).toEqual([['a', 80 * 1024]])
+  })
+
+  it('reports output it drops, so its session does not wait for ever', () => {
+    mod.registerSession('zz', handlers().h)
+    emitData('a', 'x'.repeat(70 * 1024))
+    vi.advanceTimersByTime(5100)
+    emitData('b', 'y'.repeat(70 * 1024))
+    expect(reported).toEqual([['a', 70 * 1024]])
+    vi.advanceTimersByTime(5100)
+    mod.registerSession('b', handlers().h)
+    expect(reported).toEqual([
+      ['a', 70 * 1024],
+      ['b', 70 * 1024]
+    ])
   })
 })

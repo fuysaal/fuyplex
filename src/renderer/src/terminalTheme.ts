@@ -66,6 +66,8 @@ type LookSettings = Pick<
   | 'cursorBlink'
   | 'lineHeight'
   | 'letterSpacing'
+  | 'minimumContrast'
+  | 'screenReader'
 >
 
 /** Options that follow Settings; applied at creation and again on every change. */
@@ -78,7 +80,9 @@ export function lookOptions(settings: LookSettings, fontSize: number): ITerminal
     cursorStyle: settings.cursorStyle,
     cursorBlink: settings.cursorBlink,
     lineHeight: settings.lineHeight,
-    letterSpacing: settings.letterSpacing
+    letterSpacing: settings.letterSpacing,
+    minimumContrastRatio: settings.minimumContrast,
+    screenReaderMode: settings.screenReader
   }
 }
 

@@ -3,10 +3,16 @@ import type { Workspace } from '../../../shared/snapshot'
 import { parseTarget } from '../../../shared/target'
 import type { ContainerLists, ContainerTarget } from '../../../shared/containers'
 import type { Host, Snippet } from '../../../shared/types'
-import { ACTIONS, type Action } from '../../../shared/actions'
+import type { Action, ActionDef } from '../../../shared/actions'
+import {
+  visibleActions,
+  type FeatureKey,
+  type FeatureSettings
+} from '../../../shared/featureSwitches'
+import { DEFAULT_SETTINGS } from '../../../shared/settingsDefaults'
 import { chordLabel } from '../keys/chordLabel'
 import { usageScore, type HostUsage } from '../hostUsage'
-import { searchSettings, type SettingsEntry } from './settings/searchIndex'
+import { searchSettings, type SettingsEntry, type SettingsView } from './settings/searchIndex'
 
 export type PaletteChoice =
   | { host: Host }
@@ -43,18 +49,20 @@ export interface PaletteData {
   usage?: HostUsage
   /** Settings sections that exist with the current settings. */
   panes?: readonly string[]
+  /** Commands and lists of a feature that is switched off are left out. */
+  features?: FeatureSettings & SettingsView
   now?: number
 }
 
 export type SlashId = 'help' | 'hosts' | 'docker' | 'k8s' | 'snippets' | 'workspaces' | 'settings'
 
-export const SLASH: ReadonlyArray<{ id: SlashId; text: string }> = [
+export const SLASH: ReadonlyArray<{ id: SlashId; text: string; feature?: FeatureKey }> = [
   { id: 'help', text: 'Everything you can open from here' },
   { id: 'hosts', text: 'All saved hosts' },
-  { id: 'docker', text: 'Running Docker or Podman containers' },
-  { id: 'k8s', text: 'Running Kubernetes pods' },
-  { id: 'snippets', text: 'Saved commands and macros' },
-  { id: 'workspaces', text: 'Saved tab layouts' },
+  { id: 'docker', text: 'Running Docker or Podman containers', feature: 'containersEnabled' },
+  { id: 'k8s', text: 'Running Kubernetes pods', feature: 'containersEnabled' },
+  { id: 'snippets', text: 'Saved commands and macros', feature: 'snippetsEnabled' },
+  { id: 'workspaces', text: 'Saved tab layouts', feature: 'workspacesEnabled' },
   { id: 'settings', text: 'Every setting' }
 ]
 
@@ -68,7 +76,14 @@ export function parseSlash(query: string): { id: SlashId | null; rest: string } 
 }
 
 /** Commands worth searching for (the palette itself is left out). */
-const COMMANDS = ACTIONS.filter((a) => a.id !== 'palette.open' && !a.id.startsWith('tab.goto'))
+const commandsOf = (f: FeatureSettings): ActionDef[] =>
+  visibleActions(f).filter((a) => a.id !== 'palette.open' && !a.id.startsWith('tab.goto'))
+
+/** False for "/docker" and the like while their feature is switched off. */
+export const slashOn = (id: SlashId, f: FeatureSettings): boolean => {
+  const feature = SLASH.find((s) => s.id === id)?.feature
+  return feature === undefined || f[feature]
+}
 
 const best = (q: string, ...texts: string[]): number =>
   Math.max(...texts.map((t) => fuzzyScore(q, t) ?? -Infinity))
@@ -148,8 +163,10 @@ const workspaceRows = (q: string, workspaces: readonly Workspace[]): Row[] =>
     }
   })
 
-const slashRows = (q: string, section?: string): Row[] =>
-  SLASH.filter((s) => s.id.startsWith(q) || s.text.toLowerCase().includes(q)).map((s) => ({
+const slashRows = (q: string, f: FeatureSettings, section?: string): Row[] =>
+  SLASH.filter(
+    (s) => slashOn(s.id, f) && (s.id.startsWith(q) || s.text.toLowerCase().includes(q))
+  ).map((s) => ({
     key: 'slash:' + s.id,
     label: '/' + s.id,
     detail: s.text,
@@ -157,7 +174,7 @@ const slashRows = (q: string, section?: string): Row[] =>
     choice: { fill: `/${s.id} ` }
   }))
 
-function settingRows(q: string, panes: readonly string[]): Row[] {
+function settingRows(q: string, panes: readonly string[], shown: SettingsView): Row[] {
   const open = panes.map((p): Row => ({
     key: 'pane:' + p,
     label: `Settings: ${p}`,
@@ -168,7 +185,7 @@ function settingRows(q: string, panes: readonly string[]): Row[] {
   const word = q.toLowerCase()
   return [
     ...open.filter((r) => r.label.toLowerCase().includes(word)),
-    ...searchSettings(q)
+    ...searchSettings(q, shown)
       .filter((e) => panes.includes(e.pane))
       .map((e) => ({
         key: `setting:${e.pane}/${e.text}`,
@@ -180,15 +197,21 @@ function settingRows(q: string, panes: readonly string[]): Row[] {
   ]
 }
 
-function commandRows(q: string, bindings: Record<string, Action>, grouped = false): Row[] {
+function commandRows(
+  q: string,
+  bindings: Record<string, Action>,
+  features: FeatureSettings,
+  grouped = false
+): Row[] {
+  const commands = commandsOf(features)
   const chordOf = (a: Action): string | undefined => {
     const c = Object.keys(bindings).find((k) => bindings[k] === a)
     return c ? chordLabel(c) : undefined
   }
-  const list = ranked(q, COMMANDS, (a) => [a.label, a.group])
+  const list = ranked(q, commands, (a) => [a.label, a.group])
   // Without a search the headings need each group in one piece.
   if (grouped && !q) {
-    const groups = [...new Set(COMMANDS.map((a) => a.group))]
+    const groups = [...new Set(commands.map((a) => a.group))]
     list.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group))
   }
   return list.map((a) => ({
@@ -206,34 +229,38 @@ function commandRows(q: string, bindings: Record<string, Action>, grouped = fals
  * a leading ">" searches commands only.
  */
 export function buildRows(query: string, d: PaletteData): Row[] {
-  const { hosts, snippets = [], workspaces = [], bindings = {}, panes = [] } = d
+  const { hosts, bindings = {}, panes = [], features = DEFAULT_SETTINGS } = d
+  const snippets = features.snippetsEnabled ? (d.snippets ?? []) : []
+  const workspaces = features.workspacesEnabled ? (d.workspaces ?? []) : []
+  const docker = features.containersEnabled ? d.docker : null
+  const k8s = features.containersEnabled ? d.k8s : null
   const used = byUse(hosts, d.usage ?? {}, d.now ?? Date.now())
   const q = query.trim()
-  if (q.startsWith('>')) return commandRows(q.slice(1).trim(), bindings)
+  if (q.startsWith('>')) return commandRows(q.slice(1).trim(), bindings, features)
 
   const slash = parseSlash(query)
   if (slash) {
     const { id, rest } = slash
     switch (id) {
       case null:
-        return slashRows(rest)
+        return slashRows(rest, features)
       case 'hosts':
         return hostRows(rest, used)
       case 'docker':
-        return dockerRows(rest, d.docker)
+        return dockerRows(rest, docker)
       case 'k8s':
-        return podRows(rest, d.k8s)
+        return podRows(rest, k8s)
       case 'snippets':
         return snippetRows(rest, snippets)
       case 'workspaces':
         return workspaceRows(rest, workspaces)
       case 'settings':
-        return settingRows(rest, panes)
+        return settingRows(rest, panes, features)
       case 'help':
         return [
-          ...slashRows(rest.toLowerCase(), 'Lists').filter((r) => r.key !== 'slash:help'),
-          ...commandRows(rest, bindings, true),
-          ...settingRows(rest, panes)
+          ...slashRows(rest.toLowerCase(), features, 'Lists').filter((r) => r.key !== 'slash:help'),
+          ...commandRows(rest, bindings, features, true),
+          ...settingRows(rest, panes, features)
         ]
     }
   }
@@ -246,7 +273,7 @@ export function buildRows(query: string, d: PaletteData): Row[] {
         hosts.length > TOP_HOSTS ? 'Most used hosts' : 'Hosts'
       )
     // Nothing saved yet: a first Ctrl+K is never an empty box.
-    const first = commandRows('', bindings)
+    const first = commandRows('', bindings, features)
     return [
       ...first.filter((r) => r.key === 'action:host.new'),
       ...first.filter((r) => r.key !== 'action:host.new')
@@ -259,7 +286,7 @@ export function buildRows(query: string, d: PaletteData): Row[] {
     rows.push({ key: 'target', label: `Connect: ${q}`, choice: { target: q } })
   rows.push(
     ...hostRows(q, used),
-    ...dockerRows(q, d.docker),
+    ...dockerRows(q, docker),
     ...workspaceRows(q, workspaces),
     ...snippetRows(q, snippets)
   )
@@ -267,7 +294,7 @@ export function buildRows(query: string, d: PaletteData): Row[] {
   const exact = rows.filter((r) => isExact(r, q))
   const shown = rows.filter((r) => r.key === 'target' || !exact.includes(r))
   shown.splice(shown[0]?.key === 'target' ? 1 : 0, 0, ...exact)
-  return [...shown, ...commandRows(q, bindings)].slice(0, MAX_ROWS)
+  return [...shown, ...commandRows(q, bindings, features)].slice(0, MAX_ROWS)
 }
 
 const isExact = (r: Row, q: string): boolean =>

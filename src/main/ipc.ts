@@ -17,11 +17,17 @@ import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electr
 import { IPC } from '../shared/ipc'
 import { parseTarget } from '../shared/target'
 import { diffBindings, isAction, isCanonicalChord, mergeBindings } from '../shared/actions'
-import { loadKeybindings, loadSettings, parseSettingsInput } from './store/settings'
+import {
+  DEFAULT_SETTINGS,
+  loadKeybindings,
+  loadSettings,
+  parseSettingsInput
+} from './store/settings'
 import { writeJsonAtomic } from './store/jsonFile'
 import {
   createPtySession,
   installedShells,
+  findShell,
   isKnownShell,
   resolveShell,
   which,
@@ -75,6 +81,9 @@ export const closeListeners = (): void => {
 }
 import { detectEditors } from './editors'
 import { applyGlobalHotkey, globalHotkeyStatus } from './globalHotkey'
+import { SessionKeeper, type Windows } from './windows'
+import { HistoryStore } from './store/history'
+import type { Vault } from './lock/vault'
 import { generateKey, installKey, isKeyComment, isKeyName, listKeys } from './sshKeys'
 import { promptParts, shortHost } from '../shared/prompt'
 import type { SnippetStore } from './store/snippets'
@@ -84,6 +93,7 @@ import type { KnownHosts } from './store/knownHosts'
 import type { PromptBroker } from './prompts'
 import {
   PROTOCOLS,
+  isElevation,
   isShellId,
   type AuthKind,
   type HostInput,
@@ -145,7 +155,9 @@ function parseHostInput(p: unknown): HostInput {
     (p.systemSsh === undefined || typeof p.systemSsh === 'boolean') &&
     (p.tag === undefined || p.tag === null || typeof p.tag === 'string') &&
     (p.proxy === undefined || p.proxy === null || typeof p.proxy === 'object') &&
-    (p.vault === undefined || p.vault === null || typeof p.vault === 'object')
+    (p.vault === undefined || p.vault === null || typeof p.vault === 'object') &&
+    (p.elevate === undefined || p.elevate === null || isElevation(p.elevate)) &&
+    (p.rootSecret === undefined || p.rootSecret === null || typeof p.rootSecret === 'string')
   if (!ok) throw new Error('INVALID_ARGS')
   return {
     id: p.id as string | undefined,
@@ -171,7 +183,9 @@ function parseHostInput(p: unknown): HostInput {
     // Checked by the store.
     serial: p.serial as HostInput['serial'],
     // Checked by the store (isVaultRef).
-    vault: p.vault as HostInput['vault']
+    vault: p.vault as HostInput['vault'],
+    elevate: p.elevate as HostInput['elevate'],
+    rootSecret: p.rootSecret as string | null | undefined
   }
 }
 
@@ -242,12 +256,12 @@ function managerSecret(ref: VaultRef): () => Promise<string> {
 }
 
 /**
- * rz / trz: files to send; sz / tsz: a folder to save in (the focused window's dialogs). Any
+ * rz / trz: files to send; sz / tsz: a folder to save in (dialogs of the terminal's window). Any
  * output of the server can start one, so the title names the server that asks.
  */
-function transferPickers(server: string): TransferUi {
-  const win = (): BrowserWindow | undefined =>
-    BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+function transferPickers(server: string, windows: Windows): TransferUi {
+  const owner = windows.current()
+  const win = (): BrowserWindow | undefined => windows.get(owner) ?? windows.last() ?? undefined
   const open = async (o: Electron.OpenDialogOptions): Promise<string[] | null> => {
     const w = win()
     const r = w ? await dialog.showOpenDialog(w, o) : await dialog.showOpenDialog(o)
@@ -277,6 +291,10 @@ export function savedSshTarget(hosts: HostStore, hostId: string, hop = 0): SshTa
   const h = hosts.list().find((x) => x.id === hostId)
   if (!h) throw new Error('INVALID_ARGS')
   if (h.protocol !== 'ssh') throw new Error('NOT_SSH')
+  const systemSsh = h.systemSsh || h.auth === 'kerberos'
+  const settings = loadSettings(app.getPath('userData'))
+  // Password managers switched off: nothing of theirs runs and the password is asked for.
+  const secretFrom = h.vault && settings.passwordManagersEnabled ? managerSecret(h.vault) : null
   return {
     host: h.host,
     port: h.port,
@@ -284,17 +302,28 @@ export function savedSshTarget(hosts: HostStore, hostId: string, hop = 0): SshTa
     auth: h.auth,
     keyPath: h.keyPath,
     secret: h.vault ? null : hosts.getSecret(h.id),
-    secretFrom: h.vault ? managerSecret(h.vault) : null,
+    secretFrom,
     // Jump hosts may chain; a cycle stops after a few hops.
     jump: h.jumpHostId && hop < MAX_HOPS ? savedSshTarget(hosts, h.jumpHostId, hop + 1) : null,
-    forwards: hop === 0 ? h.forwards : [],
+    forwards: hop === 0 && settings.tunnelsEnabled ? h.forwards : [],
     proxy: h.proxy,
-    x11: hop === 0 && h.x11 ? loadSettings(app.getPath('userData')).x11Display : null,
-    agent: resolveAgent(loadSettings(app.getPath('userData')).sshAgent),
+    x11: hop === 0 && h.x11 ? settings.x11Display : null,
+    agent: resolveAgent(settings.sshAgent),
     // The final server only: a jump host never gets the agent; policy can forbid it.
     agentForward: hop === 0 && h.agentForward && !policy().disableAgentForwarding,
     // Kerberos (GSSAPI) logs in through Windows OpenSSH, which uses the Windows sign-in.
-    systemSsh: h.systemSsh || h.auth === 'kerberos'
+    systemSsh,
+    elevate: hop === 0 && !systemSsh ? h.elevate : null,
+    rootSecret:
+      hop > 0 || systemSsh
+        ? null
+        : async (how) => {
+            const saved = h.elevate === how ? hosts.getRootSecret(h.id) : null
+            if (saved !== null) return saved
+            // sudo asks for the login password; a key's passphrase is never sent to a server.
+            if (how !== 'sudo' || h.auth !== 'password') return null
+            return secretFrom ? secretFrom() : hosts.getSecret(h.id)
+          }
   }
 }
 
@@ -376,7 +405,9 @@ export function registerIpc({
   prompts,
   sftp,
   snippets,
-  managers
+  managers,
+  windows,
+  vault
 }: {
   manager: SessionManager
   hosts: HostStore
@@ -385,9 +416,17 @@ export function registerIpc({
   managers?: PasswordManagers
   sftp?: SftpManager
   snippets?: SnippetStore
-}): void {
+  windows: Windows
+  vault: Vault
+}): SessionKeeper[] {
   // Hosts set to "Connect with Windows OpenSSH" (certificates, security keys).
-  const systemSsh = new SystemSshHosts(path.join(app.getPath('userData'), 'askpass'), {
+  // Their helpers ship with the app (unpacked: ssh.exe cannot read inside app.asar).
+  const helpers = path.join(
+    app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : app.getAppPath(),
+    'resources',
+    'helpers'
+  )
+  const systemSsh = new SystemSshHosts(helpers, {
     knownHosts,
     prompts,
     pty: loadNodePty,
@@ -401,7 +440,8 @@ export function registerIpc({
   if (managers)
     registerPasswordManagerIpc(ipcMain, {
       managers,
-      agentKind: () => loadSettings(app.getPath('userData')).sshAgent
+      agentKind: () => loadSettings(app.getPath('userData')).sshAgent,
+      enabled: () => loadSettings(app.getPath('userData')).passwordManagersEnabled
     })
   if (snippets) {
     ipcMain.handle(IPC.snippetsList, () => snippets.list())
@@ -429,7 +469,8 @@ export function registerIpc({
       deps: { knownHosts, prompts, readFile: (f) => fs.readFileSync(f) },
       target: (id) => savedSshTarget(hosts, id),
       terminalSftp: (id) => manager.sftpOpener(id),
-      systemSftp: (t) => systemSsh.openSftp(t)
+      systemSftp: (t) => systemSsh.openSftp(t),
+      enabled: () => loadSettings(app.getPath('userData')).sftpEnabled
     })
   }
 
@@ -502,9 +543,11 @@ export function registerIpc({
         password:
           h.auth !== 'password'
             ? null
-            : h.vault
-              ? await managerSecret(h.vault)()
-              : hosts.getSecret(h.id)
+            : !h.vault
+              ? hosts.getSecret(h.id)
+              : loadSettings(app.getPath('userData')).passwordManagersEnabled
+                ? await managerSecret(h.vault)()
+                : null
       },
       rdpDeps()
     )
@@ -514,8 +557,8 @@ export function registerIpc({
   ipcMain.handle(IPC.appVersion, () => app.getVersion())
   ipcMain.handle(IPC.settingsGet, () => loadSettings(app.getPath('userData')))
   ipcMain.handle(IPC.policyGet, () => policySummary())
-  ipcMain.handle(IPC.shellsList, () =>
-    installedShells().map((s) => ({
+  ipcMain.handle(IPC.shellsList, async () =>
+    (await installedShells()).map((s) => ({
       id: s.id,
       value: s.value,
       label: s.label,
@@ -523,16 +566,31 @@ export function registerIpc({
       elevate: canElevate(s)
     }))
   )
+  // Saves are written in the order they came, also when one waits for the shell search.
+  let saving: Promise<unknown> = Promise.resolve()
   ipcMain.handle(IPC.settingsSave, (_e, p: unknown) => {
     const s = parseSettingsInput(p)
-    if (s.shell !== null && !isKnownShell(s.shell)) throw new Error('SHELL_NOT_FOUND')
+    const mine = saving.then(() => saveSettings(s))
+    saving = mine.catch(() => {})
+    return mine
+  })
+  const saveSettings = async (s: Settings): Promise<Settings> => {
+    if (s.shell !== null && !(await findShell(s.shell)) && !isKnownShell(s.shell, []))
+      throw new Error('SHELL_NOT_FOUND')
     // The user's own choices are kept on disk; managed ones are forced on read.
     writeJsonAtomic(path.join(app.getPath('userData'), 'settings.json'), s)
     pruneSessionLogs()
     const eff = applyPolicy(s)
-    applyGlobalHotkey(eff, () => BrowserWindow.getAllWindows()[0] ?? null)
+    applyGlobalHotkey(eff, () => windows.last())
+    applySwitches(eff)
     return eff
-  })
+  }
+  /** Switched off means off now, not at the next start; also for imported settings. */
+  const applySwitches = (eff: Settings): void => {
+    if (!eff.tunnelsEnabled) for (const t of listTunnels()) closeTunnel(t.id)
+    if (!eff.passwordManagersEnabled) managers?.forget()
+    if (!eff.listenerEnabled) listenerRef?.closeAll()
+  }
 
   const logsDir = (): string => logFolder(loadSettings(app.getPath('userData')))
   ipcMain.handle(IPC.logsList, () => {
@@ -566,21 +624,41 @@ export function registerIpc({
   })
   const session = new SessionStore(path.join(app.getPath('userData'), 'session.json'))
   const workspaces = new WorkspaceStore(path.join(app.getPath('userData'), 'workspaces.json'))
-  ipcMain.handle(IPC.sessionLoad, () => session.load())
-  ipcMain.on(IPC.sessionSave, (_e, p: unknown) => {
-    try {
-      session.save(p)
-    } catch (err) {
-      console.error('session not saved', err)
+  // Only the first window brings the last tabs back; further ones start fresh.
+  ipcMain.handle(IPC.sessionLoad, (e) =>
+    windows.primary() === e.sender.id ? session.load() : null
+  )
+  const keeper = new SessionKeeper(
+    () => windows.primary(),
+    (layout) => {
+      try {
+        session.save(layout)
+      } catch (err) {
+        console.error('session not saved', err)
+      }
     }
-  })
+  )
+  ipcMain.on(IPC.sessionSave, (e, p: unknown) => keeper.save(e.sender.id, p))
+  const history = new HistoryStore(path.join(app.getPath('userData'), 'session-history.bin'), vault)
+  ipcMain.handle(IPC.historyLoad, (e) => (windows.primary() === e.sender.id ? history.load() : {}))
+  const historyKeeper = new SessionKeeper(
+    () => windows.primary(),
+    (texts) => {
+      try {
+        history.save(texts)
+      } catch (err) {
+        console.error('terminal history not saved', err)
+      }
+    }
+  )
+  ipcMain.on(IPC.historySave, (e, p: unknown) => historyKeeper.save(e.sender.id, p))
   const projects = new ProjectStore(app.getPath('userData'))
   onLogOpened = (name) => projects.addLog(name)
   registerProjectIpc(projects, () => logFolder(loadSettings(app.getPath('userData'))))
 
   // Reverse-shell listener (Settings > Features). Pushes each caught shell to the window.
   const listener = new ListenerManager((c) => {
-    for (const w of BrowserWindow.getAllWindows()) w.webContents.send(IPC.listenerConnection, c)
+    windows.last()?.webContents.send(IPC.listenerConnection, c)
   })
   listenerRef = listener
   ipcMain.handle(IPC.listenerStart, async (_e, p: unknown) => {
@@ -611,9 +689,11 @@ export function registerIpc({
     return { id }
   })
   // Docker / Podman containers and Kubernetes pods.
+  const containersOn = (): boolean => loadSettings(app.getPath('userData')).containersEnabled
   ipcMain.handle(IPC.containersList, (_e, p: unknown) => {
     const ctx = isObj(p) && typeof p.context === 'string' ? p.context : null
-    const tools = findTools()
+    // Switched off: nothing is looked for and nothing is started.
+    const tools = containersOn() ? findTools() : { docker: null, kubectl: null }
     // Ctrl+K asks for Docker alone: kubectl may reach a remote cluster and want a sign-in.
     if (isObj(p) && p.only === 'docker') tools.kubectl = null
     if (isObj(p) && p.only === 'k8s') tools.docker = null
@@ -622,6 +702,7 @@ export function registerIpc({
   ipcMain.handle(IPC.createContainer, (_e, p: unknown) => {
     if (!isObj(p) || !isContainerTarget(p.target) || !isDim(p.cols) || !isDim(p.rows))
       throw new Error('INVALID_ARGS')
+    if (!containersOn()) throw new Error('FEATURE_OFF')
     if (manager.full) throw new Error('SESSION_LIMIT')
     const { file, args } = execCommand(p.target, findTools())
     let session
@@ -662,7 +743,17 @@ export function registerIpc({
       manager.notice(id, `warning: ${host} is not in the scope of project "${pr.name}"`)
   }
   if (snippets)
-    registerBackupIpc({ hosts, snippets, workspaces, knownHosts, afterSettings: pruneSessionLogs })
+    registerBackupIpc({
+      hosts,
+      snippets,
+      workspaces,
+      knownHosts,
+      afterSettings: () => {
+        pruneSessionLogs()
+        applySwitches(loadSettings(app.getPath('userData')))
+      },
+      lastWindow: () => windows.last()
+    })
   ipcMain.handle(IPC.workspacesList, () => workspaces.list())
   ipcMain.handle(IPC.editorsDetect, () => detectEditors())
   ipcMain.handle(IPC.serialPorts, () => listSerialPorts())
@@ -752,6 +843,17 @@ export function registerIpc({
     const failure = await shell.openPath(f)
     if (failure) console.error('openPath failed', failure)
   })
+  ipcMain.handle(IPC.settingsOpenFile, async () => {
+    const f = path.join(app.getPath('userData'), 'settings.json')
+    try {
+      // Not loadSettings: values set by a policy are not choices of the user.
+      fs.writeFileSync(f, JSON.stringify(DEFAULT_SETTINGS, null, 2) + '\n', { flag: 'wx' })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+    const failure = await shell.openPath(f)
+    if (failure) throw new Error('OPEN_FAILED')
+  })
   ipcMain.handle(IPC.keybindingsGet, () => loadKeybindings(app.getPath('userData')))
   ipcMain.handle(IPC.keybindingsSave, (_e, p: unknown) => {
     const merged = mergeBindings(parseKeybindingsDiff(p))
@@ -828,10 +930,17 @@ export function registerIpc({
     hosts.removeGroup(p.name)
   })
 
-  ipcMain.handle(IPC.createLocal, (_e, p: unknown) => {
+  /** After a wait: the window may be gone, and other terminals may have opened meanwhile. */
+  const stillWanted = (): void => {
+    if (!windows.get(windows.current())) throw new Error('CANCELLED')
+    if (manager.full) throw new Error('SESSION_LIMIT')
+  }
+
+  ipcMain.handle(IPC.createLocal, async (_e, p: unknown) => {
     if (!isObj(p) || !isDim(p.cols) || !isDim(p.rows)) throw new Error('INVALID_ARGS')
     if (p.shell !== undefined && !isShellId(p.shell)) throw new Error('INVALID_ARGS')
     if (p.admin !== undefined && typeof p.admin !== 'boolean') throw new Error('INVALID_ARGS')
+    if (p.below !== undefined && typeof p.below !== 'boolean') throw new Error('INVALID_ARGS')
     if (manager.full) throw new Error('SESSION_LIMIT')
     const settings = loadSettings(app.getPath('userData'))
     // A split passes the pane's folder; a fresh terminal uses the default start folder.
@@ -842,14 +951,15 @@ export function registerIpc({
     let shell: string
     let profile: ShellInfo | undefined
     if (p.shell !== undefined) {
-      profile = installedShells().find((s) => s.id === p.shell)
+      profile = await findShell(p.shell)
       if (!profile) throw new Error('SHELL_NOT_FOUND')
       shell = profile.value
     } else {
       // The default terminal may be a detected type (a WSL distribution, a VS shell).
-      profile = settings.shell ? installedShells().find((s) => s.id === settings.shell) : undefined
+      profile = settings.shell ? await findShell(settings.shell) : undefined
       shell = profile?.value ?? resolveShell(settings.shell, which)
     }
+    stillWanted()
     // Administrator: only a chosen shell that can pass through UAC (see canElevate).
     const admin = p.admin === true
     if (admin && (!profile || p.shell === undefined || !canElevate(profile)))
@@ -866,7 +976,8 @@ export function registerIpc({
         noTelemetry: settings.shellTelemetryOff,
         noCase: settings.caseInsensitiveCd,
         fileColours: settings.listingColors,
-        admin: admin ? adminLaunch() : undefined
+        admin: admin ? adminLaunch() : undefined,
+        below: p.below === true
       })
     } catch (err) {
       console.error('pty spawn failed', err)
@@ -898,8 +1009,21 @@ export function registerIpc({
     if (!isObj(p) || typeof p.id !== 'string') throw new Error('INVALID_ARGS')
     return manager.cwd(p.id)
   })
+  ipcMain.handle(IPC.revealPath, async (_e, p: unknown) => {
+    if (
+      !isObj(p) ||
+      typeof p.id !== 'string' ||
+      typeof p.path !== 'string' ||
+      (p.cwd !== null && typeof p.cwd !== 'string')
+    )
+      throw new Error('INVALID_ARGS')
+    const file = await manager.fileOf(p.id, p.path, p.cwd)
+    // Shown in its folder, never opened: the path came from a program's output.
+    if (file) shell.showItemInFolder(file)
+    return file !== null
+  })
 
-  ipcMain.handle(IPC.createSsh, (_e, p: unknown) => {
+  ipcMain.handle(IPC.createSsh, async (_e, p: unknown) => {
     if (!isObj(p) || !isDim(p.cols) || !isDim(p.rows)) throw new Error('INVALID_ARGS')
     // Telnet and serial hosts open as terminals the same way.
     const saved =
@@ -935,12 +1059,14 @@ export function registerIpc({
     const cfg = loadSettings(app.getPath('userData'))
     const audit = cfg.sshAuditEnabled
     const auditTips = cfg.sshAuditTips
+    // A reconnect goes on below the terminal's earlier output.
+    const clean = !cfg.cleanLogin ? null : p.again === true ? ('keep' as const) : ('clear' as const)
     const transfer = cfg.terminalFileTransfer
-      ? transferPickers(`${target.username}@${target.host}`)
+      ? transferPickers(`${target.username}@${target.host}`, windows)
       : null
     // A split of another pane opens in its folder and leaves the tunnels to the first one.
     const opts =
-      startIn !== undefined
+      startIn !== undefined || typeof p.from === 'string'
         ? {
             ...target,
             forwards: [],
@@ -949,17 +1075,36 @@ export function registerIpc({
             rows: p.rows,
             audit,
             auditTips,
+            clean,
             transfer
           }
-        : { ...target, cols: p.cols, rows: p.rows, audit, auditTips, transfer }
-    const session = target.systemSsh
-      ? systemSsh.terminal(opts, { cols: opts.cols, rows: opts.rows, startIn })
-      : createSshSession(opts, { knownHosts, prompts, readFile: (f) => fs.readFileSync(f) })
+        : { ...target, cols: p.cols, rows: p.rows, audit, auditTips, clean, transfer }
+    // With the address: a host edited since then is not the one the pane is connected to.
+    const origin =
+      typeof p.hostId === 'string'
+        ? `host:${p.hostId}:${target.username}@${target.host}:${target.port}`
+        : `target:${p.target}`
+    // A split shares the connection of the pane it came from, and stays root when that one is.
+    const shared =
+      typeof p.from === 'string'
+        ? manager.split(p.from, origin, { cols: p.cols, rows: p.rows }, startIn)
+        : null
+    const session =
+      shared ??
+      (target.systemSsh
+        ? await systemSsh.terminal(opts, { cols: opts.cols, rows: opts.rows, startIn })
+        : createSshSession(opts, { knownHosts, prompts, readFile: (f) => fs.readFileSync(f) }))
+    try {
+      stillWanted()
+    } catch (err) {
+      session.close()
+      throw err
+    }
     const sl = sessionLog(manager, `${target.username}@${target.host}:${target.port}`, {
       cols: p.cols as number,
       rows: p.rows as number
     })
-    const id = manager.add(session, sl.log, sl.notice)
+    const id = manager.add(session, sl.log, sl.notice, origin)
     sl.bind(id)
     scopeCheck?.(id, target.host)
     return { id }
@@ -987,8 +1132,14 @@ export function registerIpc({
     manager.resize(p.id, p.cols, p.rows)
   })
 
+  ipcMain.on(IPC.shown, (_e, p: unknown) => {
+    if (!isObj(p) || typeof p.id !== 'string' || !Number.isSafeInteger(p.count)) return
+    manager.shown(p.id, p.count as number)
+  })
+
   ipcMain.on(IPC.close, (_e, p: unknown) => {
     if (!isObj(p) || typeof p.id !== 'string' || !manager.has(p.id)) return
     manager.close(p.id)
   })
+  return [keeper, historyKeeper]
 }

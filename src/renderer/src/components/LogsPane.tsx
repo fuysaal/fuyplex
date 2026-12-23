@@ -4,6 +4,7 @@ import { RETENTION_LABELS, type LogEntry, type LogVerdict } from '../../../share
 import CastPlayer from './CastPlayer'
 import { formatBytes, formatDate } from './sftp/paths'
 import { FileIcon, FolderIcon, RefreshIcon } from './Icons'
+import { pollVisible } from '../pollVisible'
 
 interface Props {
   settings: Settings
@@ -68,11 +69,7 @@ export default function LogsPane({
     )
   }, [])
   // Sessions end and start while the tab is open: keep the list current.
-  useEffect(() => {
-    refresh()
-    const t = setInterval(refresh, 3000)
-    return () => clearInterval(t)
-  }, [refresh])
+  useEffect(() => pollVisible(refresh, 3000), [refresh])
 
   const open = (name: string): void => {
     setSelected(name)

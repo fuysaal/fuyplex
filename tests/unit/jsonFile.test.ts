@@ -64,6 +64,8 @@ describe('settings', () => {
       cursorBlink: false,
       lineHeight: 1,
       letterSpacing: 0,
+      minimumContrast: 1,
+      screenReader: false,
       copyOnSelect: false,
       pasteWarning: true,
       notifications: true,

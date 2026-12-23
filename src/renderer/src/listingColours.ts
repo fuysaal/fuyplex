@@ -1,7 +1,8 @@
-import type { IBufferLine, IDecoration, IDisposable, IMarker, Terminal } from '@xterm/xterm'
+import type { IBufferLine, IDisposable, Terminal } from '@xterm/xterm'
 import type { HighlightColor } from '../../shared/features'
 import { listingMatch, type ListingKind } from '../../shared/listing'
 import { schemeFor } from '../../shared/schemes'
+import { attachScreenPaint } from './screenPaint'
 
 /** Palette slot of each colour: the bright eight on dark schemes, the normal ones on light. */
 const SLOT: Record<HighlightColor, number> = {
@@ -44,8 +45,6 @@ function alreadyColoured(line: IBufferLine, from: number, to: number): boolean {
   return false
 }
 
-const MAX_LINES_PER_PASS = 400
-
 export interface ListingLook {
   enabled: boolean
   palette: Record<ListingKind, HighlightColor>
@@ -62,78 +61,24 @@ export function attachListingColours(
   t: Terminal,
   get: () => ListingLook
 ): IDisposable & { refresh(): void } {
-  const lines = new Map<number, { marker: IMarker; deco: IDecoration }>()
-  let scanned = 0
-  let queued = false
-  let lookKey = ''
-
-  const clearLine = (y: number): void => {
-    const l = lines.get(y)
-    if (!l) return
-    l.deco.dispose()
-    l.marker.dispose()
-    lines.delete(y)
-  }
-
-  const pass = (): void => {
-    queued = false
-    const look = get()
-    const buf = t.buffer.active
-    // A new palette or scheme repaints what is still kept.
-    const key = JSON.stringify([look.palette, look.scheme, look.theme, look.enabled])
-    if (key !== lookKey) {
-      lookKey = key
-      for (const y of [...lines.keys()]) clearLine(y)
-      scanned = Math.max(0, buf.baseY + buf.cursorY - MAX_LINES_PER_PASS)
-    }
-    if (!look.enabled || buf.type === 'alternate') return
-    const cursor = buf.baseY + buf.cursorY
-    const from = Math.max(Math.min(scanned, cursor), cursor - MAX_LINES_PER_PASS)
-    for (let y = from; y <= cursor; y++) {
-      clearLine(y)
-      const line = buf.getLine(y)
-      if (!line) continue
+  let look = get()
+  return attachScreenPaint(
+    t,
+    (line) => {
+      // Most lines are no listing: only those that are need the column of each character.
+      if (!listingMatch(line.translateToString(true).trimEnd())) return []
       const { text, col } = lineText(line)
       const m = listingMatch(text)
-      if (!m) continue
+      if (!m) return []
       const x0 = col[m.start]
       const x1 = (col[m.end - 1] ?? x0) + 1
-      if (x0 === undefined || alreadyColoured(line, x0, x1)) continue
-      const marker = t.registerMarker(y - cursor)
-      if (!marker) continue
-      const deco = t.registerDecoration({
-        marker,
-        x: x0,
-        width: x1 - x0,
-        foregroundColor: listingHex(look.palette[m.kind], look.scheme, look.theme),
-        layer: 'top'
-      })
-      if (!deco) {
-        marker.dispose()
-        continue
-      }
-      lines.set(y, { marker, deco })
-      marker.onDispose(() => lines.delete(y))
+      if (x0 === undefined || alreadyColoured(line, x0, x1)) return []
+      const color = listingHex(look.palette[m.kind], look.scheme, look.theme)
+      return [{ x: x0, width: x1 - x0, color }]
+    },
+    () => {
+      look = get()
+      return look.enabled
     }
-    scanned = cursor
-  }
-
-  const queue = (): void => {
-    if (queued) return
-    queued = true
-    requestAnimationFrame(pass)
-  }
-  const sub = t.onWriteParsed(queue)
-  const reset = t.onScroll(() => {
-    if (t.buffer.active.length < scanned) scanned = 0
-  })
-  return {
-    // Settings changed: a new palette or scheme repaints on the next frame.
-    refresh: queue,
-    dispose: () => {
-      sub.dispose()
-      reset.dispose()
-      for (const y of [...lines.keys()]) clearLine(y)
-    }
-  }
+  )
 }

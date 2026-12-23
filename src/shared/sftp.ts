@@ -48,6 +48,8 @@ export interface TransferInfo {
   error: string | null
   /** EXISTS when the target is already there (retry with overwrite), else null. */
   errorCode: 'EXISTS' | null
+  /** Failed or cancelled, but a retry continues with what is already copied. */
+  resumable: boolean
 }
 
 export type SftpState = 'connecting' | 'ready' | 'closed'

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Host } from '../../../../shared/types'
 import type { FileEntry, Side, SftpStatus } from '../../../../shared/sftp'
 import FilePanel, { type SendKind } from './FilePanel'
+import { terminalFolder } from '../../terminalFolder'
+import { TerminalIcon } from '../Icons'
 import { joinPath } from './paths'
 import { sourceFromKey, sourceKey, type Source } from './source'
 
@@ -30,6 +32,8 @@ interface Props {
   send: SendKind
   /** Remote files can be edited in the local editor. */
   remoteEdit: boolean
+  /** A terminal's panel starts out following the terminal's folder. */
+  followTerminal: boolean
   onEditError(text: string): void
   onSource(s: Source): void
   onInfo(info: PanelInfo): void
@@ -43,6 +47,9 @@ interface Listing {
   entries: FileEntry[] | null
   error: string | null
 }
+
+/** Time a command gets to change the folder before it is asked for. */
+const AFTER_ENTER_MS = 400
 
 const LIST_ERRORS: Record<string, string> = {
   FS_NOT_FOUND: 'This folder does not exist',
@@ -69,6 +76,12 @@ export default function SourcePanel(props: Props): React.JSX.Element {
     entries: null,
     error: null
   })
+  /** The first folder is shown (or failed), so following cannot race it. */
+  const [arrived, setArrived] = useState(false)
+  const [follow, setFollow] = useState(props.followTerminal)
+  /** A name is being typed or a question is open: the folder must not change under it. */
+  const [busy, setBusy] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
   const sidRef = useRef<string | null>(null)
   const pathRef = useRef(list.path)
   const latest = useRef(props)
@@ -88,10 +101,14 @@ export default function SourcePanel(props: Props): React.JSX.Element {
           : Promise.reject(new Error('NOT_READY'))
       req.then(
         (entries) => {
-          if (pathRef.current === path) setList({ path, entries, error: null })
+          if (pathRef.current !== path) return
+          setList({ path, entries, error: null })
+          setArrived(true)
         },
         (err: unknown) => {
-          if (pathRef.current === path) setList({ path, entries: [], error: errorText(err) })
+          if (pathRef.current !== path) return
+          setList({ path, entries: [], error: errorText(err) })
+          setArrived(true)
         }
       )
     },
@@ -112,6 +129,8 @@ export default function SourcePanel(props: Props): React.JSX.Element {
   const hostId = source.kind === 'ssh' ? source.hostId : null
   const termId = source.kind === 'session' ? source.sessionId : null
   const startPath = source.kind === 'session' ? source.startPath : undefined
+  /** Folder the terminal was last seen in: the panel moves only when this changes. */
+  const seen = useRef(startPath ?? null)
   useEffect(() => {
     if (hostId === null && termId === null) return
     let disposed = false
@@ -143,7 +162,9 @@ export default function SourcePanel(props: Props): React.JSX.Element {
                 ? 'The terminal is closed'
                 : code === 'SESSION_LIMIT'
                   ? 'Too many file sessions are open'
-                  : 'Could not start SFTP',
+                  : code === 'FEATURE_OFF'
+                    ? 'SFTP is switched off. Turn it on in Settings > Features.'
+                    : 'Could not start SFTP',
           info: null
         })
       }
@@ -162,12 +183,58 @@ export default function SourcePanel(props: Props): React.JSX.Element {
     const home = (): void => {
       window.fuyplex.sftpHome(sid).then(load, () => load('/'))
     }
-    if (startPath === undefined) return home()
-    window.fuyplex.sftpList(sid, startPath).then(() => load(startPath), home)
+    const first = seen.current ?? startPath
+    if (first === undefined) return home()
+    window.fuyplex.sftpList(sid, first).then(() => load(first), home)
   }, [status?.state, sid, load, startPath])
 
   const state: SftpStatus['state'] = remote ? (status?.state ?? 'connecting') : 'ready'
   const ready = state === 'ready' && (!remote || sid !== null)
+  // Goes where the terminal goes. Shells that do not tell their folder are asked, but
+  // only while this panel is on screen: when it appears and after Enter in the terminal.
+  useEffect(() => {
+    if (!follow || busy || !ready || !arrived || termId === null || !sid) return
+    let turn = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const go = async (): Promise<void> => {
+      const mine = ++turn
+      const told = terminalFolder.last(termId)
+      const path = told ?? (await window.fuyplex.sessionCwd(termId).catch(() => null))
+      if (mine !== turn || !path?.startsWith('/') || path === seen.current) return
+      seen.current = path
+      const before = pathRef.current
+      if (path === before) return
+      // Not readable for the login user (a root terminal): the panel stays where it is.
+      const entries = await window.fuyplex.sftpList(sid, path).catch(() => null)
+      if (mine !== turn || !entries || pathRef.current !== before) return
+      pathRef.current = path
+      setList({ path, entries, error: null })
+    }
+    let visible = false
+    const seenOnScreen = new IntersectionObserver((e) => {
+      const now = e[e.length - 1].isIntersecting
+      if (now && !visible) void go()
+      visible = now
+    })
+    if (box.current) seenOnScreen.observe(box.current)
+    const off = terminalFolder.watch(termId, {
+      folder: () => {
+        if (visible) void go()
+      },
+      ran: () => {
+        if (!visible || terminalFolder.last(termId) !== null) return
+        clearTimeout(timer)
+        timer = setTimeout(() => void go(), AFTER_ENTER_MS)
+      }
+    })
+    return () => {
+      turn = -1
+      clearTimeout(timer)
+      seenOnScreen.disconnect()
+      off()
+    }
+  }, [follow, busy, ready, arrived, termId, sid])
+
   useEffect(() => {
     latest.current.onInfo({ side, sid: remote ? sid : null, path: list.path, ready, state })
   }, [side, remote, sid, list.path, ready, state])
@@ -204,7 +271,7 @@ export default function SourcePanel(props: Props): React.JSX.Element {
   )
 
   return (
-    <div className="file-side" data-sftp-state={state}>
+    <div className="file-side" ref={box} data-sftp-state={state}>
       {remote && state !== 'ready' && (
         <div className={'sftp-banner ' + (state === 'closed' ? 'error' : '')} role="status">
           {state === 'closed'
@@ -227,7 +294,34 @@ export default function SourcePanel(props: Props): React.JSX.Element {
         side={side}
         panelId={props.panelId}
         name={props.name}
-        head={picker}
+        onBusy={setBusy}
+        head={
+          termId === null ? (
+            picker
+          ) : (
+            <span className="source-head">
+              {picker}
+              <button
+                type="button"
+                className="follow-terminal"
+                aria-pressed={follow}
+                aria-label="Follow the terminal's folder"
+                title={
+                  follow
+                    ? "Following the terminal's folder (click to stop)"
+                    : "Follow the terminal's folder"
+                }
+                onClick={() => {
+                  // Turned on: go to the terminal's folder now, changed or not.
+                  if (!follow) seen.current = null
+                  setFollow(!follow)
+                }}
+              >
+                <TerminalIcon />
+              </button>
+            </span>
+          )
+        }
         send={props.send}
         path={list.path}
         entries={ready ? list.entries : []}
@@ -258,7 +352,7 @@ export default function SourcePanel(props: Props): React.JSX.Element {
                     code === 'TOO_LARGE'
                       ? 'Files over 50 MB are not opened for editing'
                       : code === 'OPEN_FAILED'
-                        ? 'The editor could not be started (Settings > Features)'
+                        ? 'The editor could not be started (Settings > Connections)'
                         : 'The file could not be opened'
                   )
                 })

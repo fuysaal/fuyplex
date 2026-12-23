@@ -30,6 +30,11 @@ export default function SecurityPane({
 
   const master = lock?.masterEnabled ?? false
   const hello = lock?.helloAvailable ?? false
+  // Looked up only here (and when the lock is on): it starts Windows PowerShell.
+  const lookUp = lock !== null && !lock.masterEnabled && !lock.helloKnown
+  useEffect(() => {
+    if (lookUp) void window.fuyplex.checkHello().then(setLock)
+  }, [lookUp])
   const canLock = hello || master
   const nextError =
     next === ''
@@ -82,7 +87,9 @@ export default function SecurityPane({
             ? 'Always on while a master password is set; it unlocks with that password.'
             : hello
               ? 'Unlocks with Windows Hello (face, fingerprint or PIN). Open sessions keep running while locked.'
-              : 'Windows Hello is not set up on this PC: set a master password below to use the lock.'}
+              : !lock?.helloKnown
+                ? 'Checking Windows Hello…'
+                : 'Windows Hello is not set up on this PC: set a master password below to use the lock.'}
         </p>
         <label className="field-row">
           Lock after
@@ -193,7 +200,7 @@ export default function SecurityPane({
           </p>
         )}
       </Section>
-      <PasswordManagersSection title="Password managers" />
+      {draft.passwordManagersEnabled && <PasswordManagersSection title="Password managers" />}
     </div>
   )
 }

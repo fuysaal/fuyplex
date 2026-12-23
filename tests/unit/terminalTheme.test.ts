@@ -19,13 +19,14 @@ describe('terminal look', () => {
     expect(parseInt(DARK.background!.slice(1, 3), 16)).toBeLessThan(0x1e)
   })
 
-  test('uses the macOS Terminal.app ANSI palette', () => {
+  // Red and both blues are lighter than Apple's: those are hard to read on this background.
+  test('uses the macOS Terminal.app ANSI palette, readable', () => {
     expect(DARK).toMatchObject({
       black: '#000000',
-      red: '#c23621',
+      red: '#e34b35',
       green: '#25bc24',
       yellow: '#adad27',
-      blue: '#492ee1',
+      blue: '#7a66ff',
       magenta: '#d338d3',
       cyan: '#33bbc8',
       white: '#cbcccd',
@@ -33,7 +34,7 @@ describe('terminal look', () => {
       brightRed: '#fc391f',
       brightGreen: '#31e722',
       brightYellow: '#eaec23',
-      brightBlue: '#5833ff',
+      brightBlue: '#8f82ff',
       brightMagenta: '#f935f8',
       brightCyan: '#14f0f0',
       brightWhite: '#e9ebeb'
@@ -89,6 +90,12 @@ test('every scheme has 16 colours and a readable foreground', () => {
     expect(s.ansi, s.id).toHaveLength(16)
     const [hi, lo] = [lum(s.foreground), lum(s.background)].sort((a, b) => b - a)
     expect((hi + 0.05) / (lo + 0.05), s.id).toBeGreaterThanOrEqual(4.5)
+    // The two schemes a new install shows: every hue is readable as text.
+    if (s.id === 'graphite' || s.id === 'paper')
+      for (const i of [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14]) {
+        const [a, b] = [lum(s.ansi[i]), lum(s.background)].sort((x, y) => y - x)
+        expect((a + 0.05) / (b + 0.05), `${s.id} ${i}`).toBeGreaterThanOrEqual(4.5)
+      }
     expect(xtermTheme(s.id, 'dark')).toMatchObject({
       background: s.background,
       brightWhite: s.ansi[15]

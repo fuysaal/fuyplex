@@ -40,7 +40,7 @@ test('typing finds a setting; Enter opens its pane and marks it; Esc clears, the
   const results = s.getByRole('listbox', { name: 'Search results' })
   await expect(results.getByRole('option').first()).toContainText('SSH agent')
   await page.keyboard.press('Enter')
-  await expect(s.getByRole('heading', { name: 'Features' })).toBeVisible()
+  await expect(s.getByRole('heading', { name: 'Connections' })).toBeVisible()
   await expect(s.locator('.search-hit')).toContainText('SSH agent')
   await expect(box).toHaveValue('')
 

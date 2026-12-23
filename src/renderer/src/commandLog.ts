@@ -52,6 +52,13 @@ export const commandLog = {
     e.exit = exit
     changed()
   },
+  /** The command goes on in another window, with an entry of its own there. */
+  remove(id: number): void {
+    const i = entries.findIndex((x) => x.id === id)
+    if (i < 0) return
+    entries.splice(i, 1)
+    changed()
+  },
   clear(): void {
     entries.length = 0
     changed()

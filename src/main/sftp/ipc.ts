@@ -21,6 +21,7 @@ const SYSTEM_SFTP_START_MS = 180_000
 
 /** Open SFTP sessions at most (terminal sessions have their own limit). */
 export const MAX_SFTP_SESSIONS = 16
+const MAX_PLACES = 200
 
 const isObj = (p: unknown): p is Record<string, unknown> => typeof p === 'object' && p !== null
 const isPath = (p: unknown): p is string =>
@@ -60,38 +61,88 @@ async function fsOp<T>(fn: () => Promise<T>): Promise<T> {
 /** Open SFTP sessions and the shared transfer queue. */
 export class SftpManager {
   private sessions = new Map<string, SftpSession>()
+  /** Session id → the window it was opened in. */
+  private owners = new Map<string, number>()
+  /**
+   * Session id → the place it reaches (server and login). Kept after it closes, so an
+   * interrupted transfer can go on over a new session to the same place.
+   */
+  private places = new Map<string, string>()
+  /** A closed pane's transfers deleting their part files; sessions stay open until then. */
+  private leaving: Promise<void> | null = null
+  private lastOwner = new Map<string, number | undefined>()
   readonly transfers: TransferQueue
   readonly edits: RemoteEdits
 
   constructor(
-    private readonly send: (ch: string, payload: unknown) => void,
-    openFile: (file: string) => Promise<void> = async () => {}
+    private readonly send: (ch: string, payload: unknown, owner?: number) => void,
+    openFile: (file: string) => Promise<void> = async () => {},
+    private readonly owner: () => number | undefined = () => undefined
   ) {
     this.transfers = new TransferQueue((t) => send(IPC.transferUpdate, t), {
-      isAlive: (id) => this.sessions.has(id)
+      isAlive: (id) => this.sessions.has(id),
+      revive: (id) => this.samePlace(id)
     })
-    this.edits = new RemoteEdits((e) => send(IPC.editStatus, e), openFile)
+    this.edits = new RemoteEdits(
+      (e) => this.tell(IPC.editStatus, e, this.owners.get(e.sessionId)),
+      openFile
+    )
   }
 
-  open(target: SshTarget, deps: SshDeps): string {
-    return this.track((report) => createSftpSession(target, deps, report))
+  open(target: SshTarget, deps: SshDeps, place?: string): string {
+    return this.track(place, (report) => createSftpSession(target, deps, report))
+  }
+
+  /** A ready session of the same window to the place a closed one reached. */
+  private samePlace(id: string): { id: string; fs: FileSystem } | null {
+    const place = this.places.get(id)
+    if (place === undefined) return null
+    for (const [other, s] of [...this.sessions].reverse()) {
+      if (this.places.get(other) !== place) continue
+      if (this.owners.get(other) !== this.lastOwner.get(id)) continue
+      try {
+        return { id: other, fs: s.remote() }
+      } catch {
+        /* still logging in */
+      }
+    }
+    return null
   }
 
   /** SFTP on an open terminal's connection. */
-  openOver(sftp: () => Promise<SFTPWrapper>, startMs?: number): string {
-    return this.track((report) => sftpOverSession(sftp, report, startMs))
+  openOver(sftp: () => Promise<SFTPWrapper>, startMs?: number, place?: string): string {
+    return this.track(place, (report) => sftpOverSession(sftp, report, startMs))
   }
 
-  private track(start: (report: (s: Omit<SftpStatus, 'id'>) => void) => SftpSession): string {
+  private track(
+    place: string | undefined,
+    start: (report: (s: Omit<SftpStatus, 'id'>) => void) => SftpSession
+  ): string {
     if (this.sessions.size >= MAX_SFTP_SESSIONS) throw new Error('SESSION_LIMIT')
     const id = randomUUID()
+    const owner = this.owner()
+    if (owner !== undefined) this.owners.set(id, owner)
+    if (place !== undefined) {
+      this.places.set(id, place)
+      this.lastOwner.set(id, owner)
+      // Old ids are only worth keeping for a while.
+      if (this.places.size > MAX_PLACES) {
+        for (const old of this.places.keys()) {
+          if (this.sessions.has(old)) continue
+          this.places.delete(old)
+          this.lastOwner.delete(old)
+          break
+        }
+      }
+    }
     const s = start((st) => {
       if (st.state === 'closed') {
         this.sessions.delete(id)
         this.transfers.endSession(id)
         this.edits.endSession(id)
+        this.owners.delete(id)
       }
-      this.send(IPC.sftpStatus, { id, ...st })
+      this.tell(IPC.sftpStatus, { id, ...st }, owner)
     })
     this.sessions.set(id, s)
     return id
@@ -104,12 +155,33 @@ export class SftpManager {
   }
 
   close(id: string): void {
-    this.sessions.get(id)?.close()
+    const s = this.sessions.get(id)
+    if (this.leaving) void this.leaving.then(() => s?.close())
+    else s?.close()
   }
 
-  closeAll(): void {
-    this.edits.stopAll()
-    for (const s of [...this.sessions.values()]) s.close()
+  /** A file browser pane closed; its sessions are closed right after this. */
+  paneClosed(owner: string): void {
+    const p = Promise.all([this.leaving, this.transfers.abandon(owner)]).then(() => {
+      if (this.leaving === p) this.leaving = null
+    })
+    this.leaving = p
+  }
+
+  /** Every session, or only those of one window. */
+  closeAll(owner?: number): void {
+    if (owner === undefined) this.edits.stopAll()
+    for (const [id, s] of [...this.sessions])
+      if (owner === undefined || this.owners.get(id) === owner) {
+        // Nobody is left to resume these: no half-copied files stay on this PC.
+        void this.transfers.abandonSession(id)
+        s.close()
+      }
+  }
+
+  private tell(ch: string, payload: unknown, owner?: number): void {
+    if (owner === undefined) this.send(ch, payload)
+    else this.send(ch, payload, owner)
   }
 }
 
@@ -127,20 +199,25 @@ export function registerSftpIpc(opts: {
   terminalSftp(sessionId: string): () => Promise<SFTPWrapper>
   /** SFTP through Windows OpenSSH for hosts set to use it. */
   systemSftp?(t: SshTarget): Promise<SFTPWrapper>
+  /** False while SFTP is switched off: a restored file tab then does not connect. */
+  enabled?(): boolean
 }): void {
   const { sftp } = opts
 
   ipcMain.handle(IPC.sftpOpen, (_e, p: unknown) => {
     if (!isObj(p)) throw new Error('INVALID_ARGS')
+    if (opts.enabled && !opts.enabled()) throw new Error('FEATURE_OFF')
     if (typeof p.hostId === 'string' && p.sessionId === undefined) {
       const t = opts.target(p.hostId)
+      // The address too: a host edited meanwhile is another place.
+      const place = JSON.stringify([p.hostId, t.host, t.port, t.username])
       const viaOpenSsh = opts.systemSftp
       if (t.systemSsh && viaOpenSsh)
-        return { id: sftp.openOver(() => viaOpenSsh(t), SYSTEM_SFTP_START_MS) }
-      return { id: sftp.open(t, opts.deps) }
+        return { id: sftp.openOver(() => viaOpenSsh(t), SYSTEM_SFTP_START_MS, place) }
+      return { id: sftp.open(t, opts.deps, place) }
     }
     if (typeof p.sessionId === 'string' && p.hostId === undefined) {
-      return { id: sftp.openOver(opts.terminalSftp(p.sessionId)) }
+      return { id: sftp.openOver(opts.terminalSftp(p.sessionId), undefined, `term:${p.sessionId}`) }
     }
     throw new Error('INVALID_ARGS')
   })
@@ -277,7 +354,8 @@ export function registerSftpIpc(opts: {
     if (isObj(p) && typeof p.id === 'string') sftp.transfers.retry(p.id, p.overwrite === true)
   })
   ipcMain.on(IPC.transferClear, (_e, p: unknown) => {
-    sftp.transfers.clearFinished(isObj(p) && typeof p.owner === 'string' ? p.owner : undefined)
+    if (isObj(p) && typeof p.owner === 'string' && p.closed === true) sftp.paneClosed(p.owner)
+    else sftp.transfers.clearFinished(isObj(p) && typeof p.owner === 'string' ? p.owner : undefined)
   })
   ipcMain.handle(IPC.transferList, () => sftp.transfers.list())
 }

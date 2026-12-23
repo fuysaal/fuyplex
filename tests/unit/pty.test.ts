@@ -1,8 +1,10 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import {
   createPtySession,
   detectShells,
   isShellResolvable,
+  remembered,
+  withAnswers,
   resolveShell,
   which,
   programPath
@@ -274,8 +276,7 @@ describe.runIf(process.platform === 'win32')('which / resolveShell with PATHEXT'
       kind: 'powershell',
       prelude: 'Enter-X'
     })
-    const script = Buffer.from(r.args[2], 'base64').toString('utf16le')
-    expect(script.startsWith('Enter-X; ')).toBe(true)
+    expect(r.args[2].startsWith('Enter-X; ')).toBe(true)
     expect(
       shellIntegration('C:\\msys64\\usr\\bin\\bash.exe', {}, null, { kind: 'bash' }).env
     ).toHaveProperty('PROMPT_COMMAND')
@@ -283,8 +284,10 @@ describe.runIf(process.platform === 'win32')('which / resolveShell with PATHEXT'
 })
 
 const decode = (args: string[]): string => {
-  expect(args.slice(0, 2)).toEqual(['-NoExit', '-EncodedCommand'])
-  return Buffer.from(args[2], 'base64').toString('utf16le')
+  // Readable, never encoded: security software distrusts an encoded command.
+  expect(args.slice(0, 2)).toEqual(['-NoExit', '-Command'])
+  expect(args).toHaveLength(3)
+  return args[2]
 }
 
 describe('shellIntegration', () => {
@@ -416,5 +419,54 @@ describe('programPath', () => {
     expect(programPath('D:\\a\\b.exe', env, on(), true)).toBe('D:\\a\\b.exe')
     expect(programPath('nope.exe', env, on('.\\nope.exe', 'nope.exe'), true)).toBe('nope.exe')
     expect(programPath('bash', env, on(), false)).toBe('bash')
+  })
+})
+
+describe('looking for shells without holding up the app', () => {
+  test('helpers run side by side and their answers reach the second pass', async () => {
+    const asked: string[] = []
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const result = withAnswers(
+      (run) => [run('a.exe', ['1']), run('b.exe', [])],
+      async (exe) => {
+        asked.push(exe)
+        await gate
+        return exe === 'a.exe' ? 'A' : null
+      }
+    )
+    expect(asked).toEqual(['a.exe', 'b.exe'])
+    release()
+    expect(await result).toEqual(['A', null])
+    expect(asked).toHaveLength(2)
+  })
+
+  test('nothing to ask: one pass is enough', async () => {
+    const find = vi.fn(() => 'x')
+    expect(await withAnswers(find, async () => null)).toBe('x')
+    expect(find).toHaveBeenCalledTimes(1)
+  })
+
+  test('callers share one search; an old list is given at once and renewed behind it', async () => {
+    let n = 0
+    let t = 0
+    const make = vi.fn(async () => ++n)
+    const list = remembered(make, 100, () => t)
+    expect(await Promise.all([list(), list()])).toEqual([1, 1])
+    expect(make).toHaveBeenCalledTimes(1)
+    t = 100
+    expect(await list()).toBe(1)
+    expect(make).toHaveBeenCalledTimes(2)
+    await Promise.resolve()
+    expect(await list()).toBe(2)
+    expect(await list(true)).toBe(3)
+    expect(make).toHaveBeenCalledTimes(3)
+  })
+
+  test('a failed search is not remembered', async () => {
+    const make = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue('ok')
+    const list = remembered(make, 100, () => 0)
+    await expect(list()).rejects.toThrow('no')
+    expect(await list()).toBe('ok')
   })
 })

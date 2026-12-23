@@ -1,10 +1,11 @@
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { localFs } from '../../src/main/sftp/localFs'
-import { TransferQueue } from '../../src/main/sftp/transfers'
+import { PART_SUFFIX, RESUME_BACK, TransferQueue } from '../../src/main/sftp/transfers'
 import type { FileSystem } from '../../src/main/sftp/fsTypes'
 import type { TransferInfo } from '../../src/shared/sftp'
 
@@ -252,6 +253,7 @@ function hostileRemote(names: string[]): FileSystem {
         : [],
     stat: async (p) =>
       p === '/srv/pkg' ? { kind: 'dir' as const, size: 0 } : { kind: 'file' as const, size: 4 },
+    regularSize: async () => null,
     mkdir: async () => {},
     readStream: () => Readable.from([Buffer.from('pwnd')]),
     writeStream: () => {
@@ -310,4 +312,114 @@ test('a remote file name with backslashes is not a local path', async () => {
   await q.whenIdle()
   expect(fs.readdirSync(root).filter((n) => n.startsWith('escaped'))).toEqual([])
   expect(fs.readdirSync(path.dirname(root)).filter((n) => n.startsWith('escaped'))).toEqual([])
+})
+
+/** Local files behind a connection that breaks once, after `at` bytes of one file. */
+function breaking(at: number, only?: string): { fs: FileSystem; starts: number[] } {
+  let broken = false
+  const starts: number[] = []
+  return {
+    starts,
+    fs: {
+      ...localFs,
+      readStream: (p, o) => {
+        starts.push(o?.start ?? 0)
+        const s = localFs.readStream(p, o)
+        if (broken || (only !== undefined && path.basename(p) !== only)) return s
+        return Readable.from(
+          (async function* () {
+            let n = 0
+            for await (const c of s) {
+              yield c
+              n += (c as Buffer).length
+              if (n < at) continue
+              broken = true
+              // Lets the bytes that were read reach the disk first.
+              await new Promise((r) => setTimeout(r, 100))
+              throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+            }
+          })()
+        )
+      }
+    }
+  }
+}
+const MB = 1024 * 1024
+const partOf = (name: string): string => path.join(dst, name + PART_SUFFIX)
+
+test('a copy whose connection broke continues where it stopped', async () => {
+  const data = randomBytes(8 * MB + 77)
+  fs.writeFileSync(path.join(src, 'big.bin'), data)
+  const b = breaking(5 * MB)
+  const t = q.add(job('big.bin', { src: b.fs }))
+  await q.whenIdle()
+  expect(q.list()[0]).toMatchObject({ status: 'failed', resumable: true })
+  const kept = fs.statSync(partOf('big.bin')).size
+  expect(kept).toBeGreaterThan(RESUME_BACK)
+  q.retry(t.id, false)
+  await q.whenIdle()
+  expect(b.starts).toEqual([0, kept - RESUME_BACK])
+  expect(q.list()[0]).toMatchObject({ status: 'done', bytes: data.length, resumable: false })
+  expect(fs.readFileSync(path.join(dst, 'big.bin')).equals(data)).toBe(true)
+  expect(fs.existsSync(partOf('big.bin'))).toBe(false)
+})
+
+test('a source that changed since is copied from the start', async () => {
+  fs.writeFileSync(path.join(src, 'big.bin'), randomBytes(8 * MB))
+  const b = breaking(5 * MB)
+  const t = q.add(job('big.bin', { src: b.fs }))
+  await q.whenIdle()
+  const next = randomBytes(8 * MB)
+  fs.writeFileSync(path.join(src, 'big.bin'), next)
+  fs.utimesSync(path.join(src, 'big.bin'), new Date(), new Date(Date.now() + 60_000))
+  q.retry(t.id, false)
+  await q.whenIdle()
+  expect(b.starts).toEqual([0, 0])
+  expect(fs.readFileSync(path.join(dst, 'big.bin')).equals(next)).toBe(true)
+})
+
+test('a small rest is not worth keeping, and other errors keep nothing', async () => {
+  fs.writeFileSync(path.join(src, 'small.bin'), randomBytes(MB))
+  q.add(job('small.bin', { src: breaking(MB / 2).fs }))
+  await q.whenIdle()
+  expect(q.list()[0]).toMatchObject({ status: 'failed', resumable: false })
+  expect(fs.readdirSync(dst)).toEqual([])
+})
+
+test('dropping a broken transfer from the list deletes its part file', async () => {
+  fs.writeFileSync(path.join(src, 'big.bin'), randomBytes(8 * MB))
+  q.add(job('big.bin', { src: breaking(5 * MB).fs }))
+  await q.whenIdle()
+  expect(fs.existsSync(partOf('big.bin'))).toBe(true)
+  q.clearFinished('pane')
+  await expect.poll(() => fs.existsSync(partOf('big.bin'))).toBe(false)
+})
+
+test('closing the pane deletes the part file, of a waiting and of a running copy', async () => {
+  fs.writeFileSync(path.join(src, 'big.bin'), randomBytes(8 * MB))
+  q.add(job('big.bin', { src: breaking(5 * MB).fs }))
+  await q.whenIdle()
+  await q.abandon('pane')
+  expect(fs.readdirSync(dst)).toEqual([])
+  q.add(job('slow.bin', { src: slowFs }))
+  await expect.poll(() => q.list()[0].bytes).toBeGreaterThan(0)
+  await q.abandon('pane')
+  expect(fs.readdirSync(dst)).toEqual([])
+  expect(q.list()).toEqual([])
+})
+
+test('a folder copy that broke does not copy its finished files again', async () => {
+  fs.mkdirSync(path.join(src, 'proj'))
+  fs.writeFileSync(path.join(src, 'proj', 'a.txt'), 'aaa')
+  fs.writeFileSync(path.join(src, 'proj', 'b.bin'), randomBytes(MB))
+  const b = breaking(MB / 2, 'b.bin')
+  const t = q.add(job('proj', { src: b.fs }))
+  await q.whenIdle()
+  expect(q.list()[0]).toMatchObject({ status: 'failed', resumable: true })
+  q.retry(t.id, false)
+  await q.whenIdle()
+  expect(q.list()[0]).toMatchObject({ status: 'done', bytes: MB + 3, total: MB + 3 })
+  // a.txt once, b.bin twice.
+  expect(b.starts).toHaveLength(3)
+  expect(fs.readdirSync(path.join(dst, 'proj')).sort()).toEqual(['a.txt', 'b.bin'])
 })

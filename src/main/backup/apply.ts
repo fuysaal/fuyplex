@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { HostStore } from '../store/hosts'
+import { rootSecretKey, type HostStore } from '../store/hosts'
 import type { SnippetStore } from '../store/snippets'
 import type { WorkspaceStore } from '../store/layouts'
 import type { KnownHosts } from '../store/knownHosts'
@@ -97,7 +97,8 @@ const inputOf = (h: Host): HostInput => ({
   serial: h.serial,
   tag: h.tag,
   proxy: h.proxy,
-  vault: h.vault
+  vault: h.vault,
+  elevate: h.elevate
 })
 
 /** Replaces every `hostId` that names an imported host with its new id. */
@@ -206,6 +207,21 @@ export function applyImport(
           (h.protocol === 'ssh' || h.protocol === 'rdp') &&
           (auth === 'password' || auth === 'key')
             ? ((req.keepVault ? h.vault : dup?.vault) ?? null)
+            : null,
+        elevate:
+          h.protocol === 'ssh'
+            ? h.elevate === undefined
+              ? (dup?.elevate ?? null)
+              : h.elevate
+            : null,
+        // Root's saved password never follows a host to another address, nor sudo's to
+        // another user.
+        rootSecret:
+          dup &&
+          dup.host.toLowerCase() === h.host.toLowerCase() &&
+          dup.port === h.port &&
+          (dup.elevate !== 'sudo' || dup.username === username)
+            ? undefined
             : null
       }
       if (h.vault && !req.keepVault && !dup?.vault)
@@ -222,6 +238,8 @@ export function applyImport(
         )
       const secret = secrets[h.ref]
       if (secret !== undefined && (auth === 'password' || auth === 'key')) input.secret = secret
+      const root = secrets[rootSecretKey(h.ref)]
+      if (root !== undefined && input.elevate) input.rootSecret = root
       try {
         const saved = d.hosts.save(input)
         ids.set(h.ref, saved.id)
@@ -354,7 +372,7 @@ export function mergeSettings(
     // the next remote edit: never imported.
     if (k === 'externalEditor') {
       if (v !== current.externalEditor)
-        warn('The external editor is never imported; pick it again in Settings > Features')
+        warn('The external editor is never imported; pick it again in Settings > Connections')
       continue
     }
     if ((KEEP_ON as readonly string[]).includes(k) && v === false && current[k as keyof Settings]) {

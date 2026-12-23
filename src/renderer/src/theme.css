@@ -296,6 +296,27 @@ button {
   box-shadow: var(--shadow-tab);
   color: var(--text);
 }
+.tab.dragging {
+  opacity: 0.75;
+  cursor: grabbing;
+}
+.tab.dragging.away {
+  opacity: 0.45;
+}
+.tab-away-hint {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  z-index: 60;
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-tab);
+  color: var(--text);
+  pointer-events: none;
+}
 .tab-glyph {
   display: flex;
   color: var(--text-faint);
@@ -510,6 +531,10 @@ button {
 .terminal-host .xterm .xterm-scrollable-element > .scrollbar,
 .terminal-host .xterm .xterm-scrollable-element > .shadow {
   display: none !important;
+}
+/* The local terminal under a host opened from it with `ssh <name>`. */
+.terminal-host.covered {
+  visibility: hidden;
 }
 .terminal-host .xterm-viewport::-webkit-scrollbar {
   display: none;
@@ -883,6 +908,8 @@ body.resizing-col * {
   display: flex;
   flex-direction: column;
   min-width: 170px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   padding: var(--space-1);
   background: var(--surface-1);
   border: 1px solid var(--border);
@@ -1238,6 +1265,12 @@ select.field {
   background: var(--hover);
   color: var(--text);
 }
+.palette-keys {
+  margin-left: auto;
+  padding: 3px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
 .palette-hints code {
   color: var(--accent-text);
 }
@@ -1575,6 +1608,7 @@ select.field {
 .shortcuts-bar button {
   flex: none;
 }
+.feature-group,
 .shortcut-group h3 {
   margin: var(--space-4) 0 var(--space-1);
   color: var(--text-muted);
@@ -1756,6 +1790,35 @@ kbd {
 .source-picker:focus-visible {
   border-color: var(--border);
   background: var(--surface-1);
+}
+.source-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.source-head .source-picker {
+  min-width: 0;
+}
+.follow-terminal {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+}
+.follow-terminal:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.follow-terminal[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--accent);
 }
 .source-picker option {
   background: var(--surface-1);
@@ -3877,6 +3940,15 @@ kbd {
 .paste-text {
   margin: 0 0 var(--space-3);
   color: var(--text-muted);
+}
+.paste-risk {
+  color: var(--text);
+  font-weight: 600;
+}
+/* The command line jumped to with "Go to previous command". */
+.command-jump {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  pointer-events: none;
 }
 .paste-preview {
   margin: 0;

@@ -5,6 +5,7 @@ export const PANES = [
   'General',
   'Appearance',
   'Prompt',
+  'Connections',
   'Features',
   'Security',
   'Shortcuts',
@@ -21,5 +22,8 @@ export type Pane = (typeof PANES)[number]
 /** Sections of features that are switched off are left out. */
 export const panesFor = (s: Settings): Pane[] =>
   PANES.filter(
-    (p) => (p !== 'Workspaces' || s.workspacesEnabled) && (p !== 'SSH keys' || s.keyManagerEnabled)
+    (p) =>
+      (p !== 'Workspaces' || s.workspacesEnabled) &&
+      (p !== 'SSH keys' || s.keyManagerEnabled) &&
+      (p !== 'Snippets' || s.snippetsEnabled)
   )

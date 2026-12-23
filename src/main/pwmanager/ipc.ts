@@ -30,9 +30,16 @@ function agentKeys(agent: string | BaseAgent, timeoutMs = 3000): Promise<string[
   })
 }
 
+const OFF = 'Password managers are turned off in Settings > Features.'
+
 export function registerPasswordManagerIpc(
   ipcMain: IpcMain,
-  d: { managers: PasswordManagers; agentKind: () => SshAgentKind }
+  d: {
+    managers: PasswordManagers
+    agentKind: () => SshAgentKind
+    /** Settings > Features: when off, no password manager is started. */
+    enabled: () => boolean
+  }
 ): void {
   ipcMain.handle(IPC.pwmStatus, async (): Promise<PasswordManagerStatus> => {
     const agent = resolveAgent(d.agentKind())
@@ -44,6 +51,7 @@ export function registerPasswordManagerIpc(
   })
   ipcMain.handle(IPC.pwmTest, async (_e, ref: unknown): Promise<VaultTestResult> => {
     if (!isVaultRef(ref)) throw new Error('INVALID_ARGS')
+    if (!d.enabled()) return { ok: false, error: OFF }
     try {
       const secret = await d.managers.fetch(ref)
       return secret === ''
@@ -67,6 +75,7 @@ export function registerPasswordManagerIpc(
       src.database = ref.database
       src.keyFile = ref.keyFile
     }
+    if (!d.enabled()) return { ok: false, error: OFF }
     try {
       return { ok: true, items: await d.managers.items(src) }
     } catch (e) {

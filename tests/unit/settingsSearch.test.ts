@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DEFAULT_SETTINGS } from '../../src/shared/settingsDefaults'
+import type { Settings } from '../../src/shared/types'
 import {
   SETTINGS_INDEX,
   searchSettings
@@ -11,6 +13,7 @@ const FILES: Record<string, string> = {
   General: 'GeneralPane',
   Appearance: 'AppearancePane',
   Prompt: 'PromptPane',
+  Connections: 'ConnectionsPane',
   Features: 'FeaturesPane',
   Security: 'SecurityPane',
   Shortcuts: 'ShortcutsPane',
@@ -82,5 +85,24 @@ describe('settings search', () => {
     expect(searchSettings('dark mode')[0].text).toBe('Theme')
     expect(searchSettings('   ')).toEqual([])
     expect(searchSettings('zzzz-nothing')).toEqual([])
+  })
+
+  it('leaves out a setting its pane does not show now', () => {
+    const found = (q: string, s: Partial<Settings>): string[] =>
+      searchSettings(q, { ...DEFAULT_SETTINGS, ...s }).map((e) => e.text)
+    const cases: Array<[string, Partial<Settings>, Partial<Settings>]> = [
+      ['Ollama port', { aiEnabled: true }, { aiEnabled: false }],
+      ['Editor', { remoteEditEnabled: true }, { remoteEditEnabled: false }],
+      ['Editor', { remoteEditEnabled: true }, { remoteEditEnabled: true, sftpEnabled: false }],
+      ['Highlighting rules', { highlightEnabled: true }, { highlightEnabled: false }],
+      ['Days to keep', { logRetention: 'custom' }, { logRetention: 'none' }],
+      ['Template', { promptStyle: 'custom' }, { promptStyle: 'shell' }]
+    ]
+    for (const [text, on, off] of cases) {
+      expect(found(text, on)).toContain(text)
+      expect(found(text, off)).not.toContain(text)
+    }
+    const pwm = searchSettings('keepass', { ...DEFAULT_SETTINGS, passwordManagersEnabled: false })
+    expect(pwm.map((e) => e.pane)).toEqual(['Features'])
   })
 })

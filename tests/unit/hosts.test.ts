@@ -574,3 +574,40 @@ describe('HostStore password manager references', () => {
     expect(new HostStore(file, fakeCipher()).list()[0].vault).toBeNull()
   })
 })
+
+describe('the root password of a host', () => {
+  const open = (): HostStore => new HostStore(file, fakeCipher())
+
+  it('is kept apart from the login password and never listed', () => {
+    const s = open()
+    const h = s.save(input({ username: 'alice', secret: 'pw', elevate: 'su', rootSecret: 'r00t' }))
+    expect(h).toMatchObject({ elevate: 'su', hasRootSecret: true, hasSecret: true })
+    expect(JSON.stringify(s.list())).not.toContain('r00t')
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('r00t')
+    const again = open()
+    expect(again.getRootSecret(h.id)).toBe('r00t')
+    expect(again.getSecret(h.id)).toBe('pw')
+  })
+
+  it('stays when not given, goes with null, and when su becomes sudo', () => {
+    const s = open()
+    const base = input({ username: 'alice', elevate: 'su' })
+    const h = s.save({ ...base, rootSecret: 'r00t' })
+    expect(s.save({ ...base, id: h.id }).hasRootSecret).toBe(true)
+    expect(s.save({ ...base, id: h.id, elevate: 'sudo' }).hasRootSecret).toBe(false)
+    s.save({ ...base, id: h.id, rootSecret: 'r00t' })
+    expect(s.save({ ...base, id: h.id, rootSecret: null }).hasRootSecret).toBe(false)
+    s.save({ ...base, id: h.id, rootSecret: 'r00t' })
+    expect(s.save({ ...base, id: h.id, elevate: null }).hasRootSecret).toBe(false)
+  })
+
+  it('goes through a change of the master password with the others', () => {
+    const s = open()
+    const h = s.save(input({ secret: 'pw', elevate: 'su', rootSecret: 'r00t' }))
+    const all = s.allSecrets()
+    expect([...all.values()].sort()).toEqual(['pw', 'r00t'])
+    s.rewriteSecrets(all)
+    expect(s.getRootSecret(h.id)).toBe('r00t')
+    expect(s.getSecret(h.id)).toBe('pw')
+  })
+})

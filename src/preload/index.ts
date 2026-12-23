@@ -3,6 +3,9 @@ import { IPC, extractErrorCode, type FuyplexApi } from '../shared/ipc'
 import type { AuthRequest, HostKeyRequest } from '../shared/types'
 import type { ListenerConnection } from '../shared/ipc'
 
+/** Characters of terminal input per message (main takes up to 1 MiB). */
+const WRITE_PART = 256 * 1024
+
 // Electron prefixes remote errors; surface just the UPPER_SNAKE code.
 async function invoke<T>(channel: string, payload?: unknown): Promise<T> {
   try {
@@ -29,27 +32,57 @@ function listen<T>(channel: string, cb: (p: T) => void): () => void {
   }
 }
 
+/** True once the held sessions' earlier output is here: `tabHeld` is sent right behind it. */
+function tabHold(ids: string[]): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const off = listen(IPC.tabHeld, () => {
+      off()
+      resolve(true)
+    })
+    invoke<boolean>(IPC.tabHold, ids).then(
+      (ok) => {
+        if (ok) return
+        off()
+        resolve(false)
+      },
+      (err) => {
+        off()
+        reject(err)
+      }
+    )
+  })
+}
+
 const api: FuyplexApi = {
   isE2E: process.argv.includes('--fuyplex-e2e'),
   windowsBuild: windowsBuild(),
   platform: process.platform,
   lockState: () => invoke(IPC.lockState),
   lockNow: () => invoke(IPC.lockNow),
+  checkHello: () => invoke(IPC.lockCheckHello),
   unlockHello: () => invoke(IPC.lockUnlockHello),
   unlockPassword: (password) => invoke(IPC.lockUnlockPassword, { password }),
   setMasterPassword: (current, next) => invoke(IPC.masterSet, { current, next }),
   removeMasterPassword: (current) => invoke(IPC.masterRemove, { current }),
   onLockChanged: (cb) => listen(IPC.lockChanged, cb),
+  onConfigChanged: (cb) => listen(IPC.configChanged, cb),
+  movedTab: process.argv.includes('--fuyplex-moved-tab'),
+  tabHold,
+  tabMove: (p) => invoke(IPC.tabMove, p),
+  tabTake: () => invoke(IPC.tabTake),
+  tabClaim: (ids) => ipcRenderer.send(IPC.tabClaim, ids),
+  onTabArrived: (cb) => listen(IPC.tabArrived, cb),
   getPolicy: () => invoke(IPC.policyGet),
-  createLocal: (cols, rows, shell, startIn, admin) =>
-    invoke(IPC.createLocal, { cols, rows, shell, startIn, admin }),
+  createLocal: (cols, rows, shell, startIn, admin, below) =>
+    invoke(IPC.createLocal, { cols, rows, shell, startIn, admin, below }),
   sessionCwd: (id) => invoke(IPC.sessionCwd, { id }),
-  createSsh: (spec, cols, rows, startIn) =>
+  revealPath: (id, path, cwd) => invoke(IPC.revealPath, { id, path, cwd }),
+  createSsh: (spec, cols, rows, startIn, from, again) =>
     invoke(
       IPC.createSsh,
       'hostId' in spec
-        ? { hostId: spec.hostId, cols, rows, startIn }
-        : { target: spec.target, cols, rows, startIn }
+        ? { hostId: spec.hostId, cols, rows, startIn, from, again }
+        : { target: spec.target, cols, rows, startIn, from, again }
     ),
   answerHostKey: (requestId, accept) => invoke(IPC.promptHostKeyAnswer, { requestId, accept }),
   answerAuth: (requestId, value) => invoke(IPC.promptAuthAnswer, { requestId, value }),
@@ -89,7 +122,7 @@ const api: FuyplexApi = {
   startTransfer: (t) => invoke(IPC.transferStart, t),
   cancelTransfer: (id) => ipcRenderer.send(IPC.transferCancel, { id }),
   retryTransfer: (id, overwrite) => ipcRenderer.send(IPC.transferRetry, { id, overwrite }),
-  clearTransfers: (owner) => ipcRenderer.send(IPC.transferClear, { owner }),
+  clearTransfers: (owner, closed) => ipcRenderer.send(IPC.transferClear, { owner, closed }),
   listTransfers: () => invoke(IPC.transferList),
   onTransfer: (cb) => listen(IPC.transferUpdate, cb),
   rdpOpen: (hostId) => invoke(IPC.rdpOpen, { hostId }),
@@ -108,6 +141,8 @@ const api: FuyplexApi = {
   readCast: (name) => invoke(IPC.logsReadCast, { name }),
   loadSession: () => invoke(IPC.sessionLoad),
   saveSession: (s) => ipcRenderer.send(IPC.sessionSave, s),
+  loadHistory: () => invoke(IPC.historyLoad),
+  saveHistory: (h) => ipcRenderer.send(IPC.historySave, h),
   listWorkspaces: () => invoke(IPC.workspacesList),
   saveWorkspace: (w) => invoke(IPC.workspacesSave, w),
   removeWorkspace: (id) => invoke(IPC.workspacesRemove, { id }),
@@ -157,6 +192,7 @@ const api: FuyplexApi = {
   },
   listShells: () => invoke(IPC.shellsList),
   openKeybindingsFile: () => invoke(IPC.keybindingsOpen),
+  openSettingsFile: () => invoke(IPC.settingsOpenFile),
   getKeybindings: () => invoke(IPC.keybindingsGet),
   saveKeybindings: (diff) => invoke(IPC.keybindingsSave, diff),
   windowMinimize: () => ipcRenderer.send(IPC.windowMinimize),
@@ -184,8 +220,19 @@ const api: FuyplexApi = {
   errorsClear: () => invoke(IPC.errorsClear),
   shouldWelcome: () => invoke(IPC.onboardingGet),
   welcomeDone: () => invoke(IPC.onboardingDone),
-  write: (id, data) => ipcRenderer.send(IPC.write, { id, data }),
+  write: (id, data) => {
+    // Main refuses larger messages: a big paste goes in parts, never through a surrogate pair.
+    let from = 0
+    while (data.length - from > WRITE_PART) {
+      const high = data.charCodeAt(from + WRITE_PART - 1)
+      const to = from + WRITE_PART - (high >= 0xd800 && high <= 0xdbff ? 1 : 0)
+      ipcRenderer.send(IPC.write, { id, data: data.slice(from, to) })
+      from = to
+    }
+    ipcRenderer.send(IPC.write, { id, data: from ? data.slice(from) : data })
+  },
   resize: (id, cols, rows) => ipcRenderer.send(IPC.resize, { id, cols, rows }),
+  sessionShown: (id, count) => ipcRenderer.send(IPC.shown, { id, count }),
   close: (id) => ipcRenderer.send(IPC.close, { id }),
   onData: (cb) => {
     const l = (_e: IpcRendererEvent, p: { id: string; data: string }): void => cb(p.id, p.data)

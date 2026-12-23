@@ -1,5 +1,6 @@
-import type { IDecoration, IDisposable, IMarker, Terminal } from '@xterm/xterm'
+import type { IDisposable, IMarker, Terminal } from '@xterm/xterm'
 import { HIGHLIGHT_HEX, ruleMatcher, type HighlightRule } from '../../shared/features'
+import { attachScreenPaint } from './screenPaint'
 
 export interface Match {
   start: number
@@ -27,7 +28,7 @@ export function findMatches(line: string, rules: Array<RegExp | null>): Match[] 
   return out.sort((a, b) => a.start - b.start)
 }
 
-/** Lines looked at per pass; a flood of output is only partly painted. */
+/** Finished lines looked at per frame for rules that notify; a flood is only partly read. */
 const MAX_LINES_PER_PASS = 400
 
 /**
@@ -40,81 +41,88 @@ export function attachHighlighter(
   t: Terminal,
   get: () => { enabled: boolean; rules: HighlightRule[] },
   onNotify: (rule: HighlightRule, line: string) => void
-): IDisposable {
-  let compiledFor: HighlightRule[] | null = null
+): IDisposable & { markRead(): void } {
+  let rules: HighlightRule[] = []
   let compiled: Array<RegExp | null> = []
-  const lines = new Map<number, { marker: IMarker; decos: IDecoration[] }>()
-  const notified = new Set<number>()
-  let scanned = 0
-  let queued = false
-
-  const clearLine = (y: number): void => {
-    const l = lines.get(y)
-    if (!l) return
-    l.decos.forEach((d) => d.dispose())
-    l.marker.dispose()
-    lines.delete(y)
-  }
-
-  const pass = (): void => {
-    queued = false
-    const { enabled, rules } = get()
-    const buf = t.buffer.active
-    if (!enabled || rules.length === 0 || buf.type === 'alternate') return
-    if (compiledFor !== rules) {
-      compiledFor = rules
+  const load = (): boolean => {
+    const now = get()
+    if (rules !== now.rules) {
+      rules = now.rules
       compiled = rules.map(ruleMatcher)
     }
-    const cursor = buf.baseY + buf.cursorY
-    // The cursor line may still grow: it is looked at again next time.
-    const from = Math.max(Math.min(scanned, cursor), cursor - MAX_LINES_PER_PASS)
-    for (let y = from; y <= cursor; y++) {
-      clearLine(y)
-      const text = buf.getLine(y)?.translateToString(true) ?? ''
-      if (!text) continue
-      const matches = findMatches(text, compiled)
-      if (matches.length === 0) continue
-      const marker = t.registerMarker(y - cursor)
-      if (!marker) continue
-      const decos: IDecoration[] = []
-      for (const m of matches) {
-        const d = t.registerDecoration({
-          marker,
-          x: m.start,
-          width: m.end - m.start,
-          foregroundColor: HIGHLIGHT_HEX[rules[m.rule].color],
-          layer: 'top'
-        })
-        if (d) decos.push(d)
-      }
-      lines.set(y, { marker, decos })
-      marker.onDispose(() => lines.delete(y))
-      if (y < cursor && !notified.has(y)) {
-        const rule = matches.map((m) => rules[m.rule]).find((r) => r.notify)
-        if (rule) {
-          notified.add(y)
-          onNotify(rule, text.trim())
-        }
-      }
-    }
-    scanned = cursor
-    if (notified.size > 5000) notified.clear()
+    return now.enabled && rules.length > 0
   }
 
+  const paint = attachScreenPaint(
+    t,
+    (line) => {
+      const text = line.translateToString(true)
+      if (!text) return []
+      return findMatches(text, compiled).map((m) => ({
+        x: m.start,
+        width: m.end - m.start,
+        color: HIGHLIGHT_HEX[rules[m.rule].color]
+      }))
+    },
+    load
+  )
+
+  // How far lines were read for notifications. A marker, because line numbers shift
+  // with every new line once the scrollback is full.
+  let read: IMarker | undefined
+  /** Where to go on when that line is gone (Ctrl+L clears the screen and its markers). */
+  let resume = 0
+  /** `resume` is a line of its own, not the top of a cleared screen. */
+  let exact = false
+  let queued = false
+  const notifyPass = (): void => {
+    queued = false
+    const buf = t.buffer.active
+    if (!load() || buf.type === 'alternate') return
+    const cursor = buf.baseY + buf.cursorY
+    if (rules.some((r) => r.notify)) {
+      const from =
+        read && !read.isDisposed ? read.line : exact ? resume : Math.min(resume, buf.baseY)
+      // The cursor line may still grow: it is read once the cursor has left it.
+      for (let y = Math.max(from, cursor - MAX_LINES_PER_PASS, 0); y < cursor; y++) {
+        const text = buf.getLine(y)?.translateToString(true) ?? ''
+        if (!text) continue
+        const rule = findMatches(text, compiled)
+          .map((m) => rules[m.rule])
+          .find((r) => r.notify)
+        if (rule) onNotify(rule, text.trim())
+      }
+    }
+    // The cursor went back up (a progress display): lines already read stay read.
+    if (read && !read.isDisposed && read.line > cursor) return
+    mark()
+  }
+  const mark = (): void => {
+    read?.dispose()
+    exact = false
+    read = t.registerMarker(0)
+    read?.onDispose(() => (resume = t.buffer.normal.baseY))
+  }
   const sub = t.onWriteParsed(() => {
     if (queued) return
     queued = true
-    requestAnimationFrame(pass)
-  })
-  const reset = t.onScroll(() => {
-    // The buffer was cleared or trimmed: start over from the cursor.
-    if (t.buffer.active.length < scanned) scanned = 0
+    requestAnimationFrame(notifyPass)
   })
   return {
+    /** What is on the screen now is old: only what comes after it is reported. */
+    markRead: () => {
+      if (t.buffer.active.type === 'normal') return mark()
+      // A marker would belong to the full-screen program and go away with it.
+      read?.dispose()
+      read = undefined
+      const b = t.buffer.normal
+      resume = b.baseY + b.cursorY
+      exact = true
+    },
     dispose: () => {
       sub.dispose()
-      reset.dispose()
-      for (const y of [...lines.keys()]) clearLine(y)
+      read?.dispose()
+      paint.dispose()
     }
   }
 }

@@ -4,7 +4,13 @@ import { readJsonSafe, writeJsonAtomic } from './jsonFile'
 import { isAbsoluteLocalPath } from '../../shared/keyPath'
 import { policy } from '../policy'
 import { isCanonicalChord } from '../../shared/actions'
-import { isComPort, isHostTag, isProxySpec, isSerialSettings } from '../../shared/types'
+import {
+  isComPort,
+  isElevation,
+  isHostTag,
+  isProxySpec,
+  isSerialSettings
+} from '../../shared/types'
 import {
   MAX_FORWARDS,
   MAX_GROUP_NAME,
@@ -38,9 +44,18 @@ export function createSafeStorageCipher(): Cipher {
   }
 }
 
-interface StoredHost extends Omit<Host, 'hasSecret'> {
+interface StoredHost extends Omit<Host, 'hasSecret' | 'hasRootSecret'> {
   secret?: string
+  /** Password for `elevate`, encrypted like `secret`. */
+  rootSecret?: string
 }
+
+/** Key of a host's root password in allSecrets / rewriteSecrets (ids are UUIDs, no '#'). */
+export const rootSecretKey = (id: string): string => `${id}#root`
+
+/** Becoming root is done by the built-in client only. */
+const canElevate = (h: { protocol: unknown; systemSsh: unknown; auth: unknown }): boolean =>
+  h.protocol === 'ssh' && h.systemSsh !== true && h.auth !== 'kerberos'
 
 const AUTH_KINDS: readonly AuthKind[] = ['password', 'key', 'agent', 'interactive', 'kerberos']
 
@@ -101,6 +116,13 @@ const isStored = (e: unknown): e is StoredHost => {
     !isVaultRef(h.vault)
   )
     h.vault = null
+  // ... and before becoming root after the login.
+  if (
+    !isElevation(h.elevate) ||
+    !canElevate(h as { protocol: unknown; systemSsh: unknown; auth: unknown })
+  )
+    h.elevate = null
+  if (h.elevate === null || typeof h.rootSecret !== 'string') delete h.rootSecret
   // ... and before proxies.
   if (h.protocol !== 'ssh' || !isProxySpec(h.proxy)) h.proxy = null
   if (h.protocol !== 'serial' || !isSerialSettings(h.serial)) h.serial = null
@@ -143,9 +165,11 @@ const pick = (h: StoredHost): StoredHost => {
     serial: h.serial,
     tag: h.tag,
     proxy: h.proxy,
-    vault: h.vault
+    vault: h.vault,
+    elevate: h.elevate
   }
   if (h.secret !== undefined) out.secret = h.secret
+  if (h.rootSecret !== undefined) out.rootSecret = h.rootSecret
   return out
 }
 
@@ -169,7 +193,9 @@ const toHost = (h: StoredHost): Host => ({
   serial: h.serial ? { ...h.serial } : null,
   tag: h.tag,
   proxy: h.proxy ? { ...h.proxy } : null,
-  vault: h.vault ? { ...h.vault } : null
+  vault: h.vault ? { ...h.vault } : null,
+  elevate: h.elevate,
+  hasRootSecret: h.rootSecret !== undefined
 })
 
 export class HostStore {
@@ -339,6 +365,25 @@ export class HostStore {
     // The password manager holds it: nothing of it stays in Fuyplex's file.
     if (vault !== null) secret = undefined
 
+    if (input.elevate !== undefined && input.elevate !== null && !isElevation(input.elevate))
+      throw new Error('INVALID_HOST')
+    const elevate = canElevate({ protocol, systemSsh, auth: input.auth })
+      ? input.elevate === undefined
+        ? (existing?.elevate ?? null)
+        : input.elevate
+      : null
+    // su asks for root's password, sudo for the user's own: one never stands in for the other.
+    let rootSecret =
+      elevate !== null && existing?.elevate === elevate ? existing.rootSecret : undefined
+    if (input.rootSecret === null || input.rootSecret === '') rootSecret = undefined
+    else if (typeof input.rootSecret === 'string' && elevate !== null) {
+      if (policy().disablePasswordSaving) rootSecret = undefined
+      else {
+        if (!this.cipher.available()) throw new Error('SECRETS_UNAVAILABLE')
+        rootSecret = this.cipher.encrypt(input.rootSecret).toString('base64')
+      }
+    }
+
     const forwards = input.forwards ?? []
     const jumpHostId = input.jumpHostId ?? null
     if (!Array.isArray(forwards) || forwards.length > MAX_FORWARDS) throw new Error('INVALID_HOST')
@@ -386,9 +431,11 @@ export class HostStore {
           : input.proxy === undefined
             ? (existing?.proxy ?? null)
             : input.proxy,
-      vault: vault ? { ...vault } : null
+      vault: vault ? { ...vault } : null,
+      elevate
     }
     if (secret !== undefined) next.secret = secret
+    if (rootSecret !== undefined) next.rootSecret = rootSecret
 
     // A host that stops being SSH can no longer be a jump host for others.
     const others = (list: StoredHost[]): StoredHost[] =>
@@ -415,10 +462,18 @@ export class HostStore {
   }
 
   getSecret(id: string): string | null {
-    const h = this.hosts.find((x) => x.id === id)
-    if (!h || h.secret === undefined || policy().disablePasswordSaving) return null
+    return this.reveal(id, this.hosts.find((x) => x.id === id)?.secret)
+  }
+
+  /** The saved password for the host's `elevate`, or null. */
+  getRootSecret(id: string): string | null {
+    return this.reveal(id, this.hosts.find((x) => x.id === id)?.rootSecret)
+  }
+
+  private reveal(id: string, sealed: string | undefined): string | null {
+    if (sealed === undefined || policy().disablePasswordSaving) return null
     try {
-      return this.cipher.decrypt(Buffer.from(h.secret, 'base64'))
+      return this.cipher.decrypt(Buffer.from(sealed, 'base64'))
     } catch (err) {
       console.error('host secret decrypt failed', id, err)
       return null
@@ -429,20 +484,27 @@ export class HostStore {
   allSecrets(): Map<string, string> {
     const out = new Map<string, string>()
     for (const h of this.hosts) {
-      if (h.secret === undefined) continue
       // A secret that cannot be read must stop the switch, or it would be lost.
-      out.set(h.id, this.cipher.decrypt(Buffer.from(h.secret, 'base64')))
+      if (h.secret !== undefined)
+        out.set(h.id, this.cipher.decrypt(Buffer.from(h.secret, 'base64')))
+      if (h.rootSecret !== undefined)
+        out.set(rootSecretKey(h.id), this.cipher.decrypt(Buffer.from(h.rootSecret, 'base64')))
     }
     return out
   }
 
   /** Saves `plain` again through the cipher as it is now. */
   rewriteSecrets(plain: Map<string, string>): void {
-    const next = this.hosts.map((h) =>
-      plain.has(h.id)
-        ? { ...h, secret: this.cipher.encrypt(plain.get(h.id)!).toString('base64') }
-        : h
-    )
+    const seal = (s: string): string => this.cipher.encrypt(s).toString('base64')
+    const next = this.hosts.map((h) => {
+      const secret = plain.get(h.id)
+      const root = plain.get(rootSecretKey(h.id))
+      return {
+        ...h,
+        ...(secret === undefined ? {} : { secret: seal(secret) }),
+        ...(root === undefined ? {} : { rootSecret: seal(root) })
+      }
+    })
     this.persist(next, this.groups)
   }
 

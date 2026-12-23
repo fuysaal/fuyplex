@@ -8,6 +8,7 @@ import { parallelReadStream, parallelWriteStream } from './fastStreams'
 const S_IFMT = 0o170000
 const S_IFDIR = 0o040000
 const S_IFLNK = 0o120000
+const S_IFREG = 0o100000
 
 const kindOf = (mode: number): EntryKind =>
   (mode & S_IFMT) === S_IFDIR ? 'dir' : (mode & S_IFMT) === S_IFLNK ? 'link' : 'file'
@@ -127,14 +128,24 @@ export function remoteFs(raw: SFTPWrapper): RemoteFs {
         return null
       }
     },
+    regularSize: async (p) => {
+      try {
+        const st = await call<Stats>((cb) => sftp.lstat(p, cb))
+        return (st.mode & S_IFMT) === S_IFREG ? st.size : null
+      } catch {
+        return null
+      }
+    },
     // Explicit modes: ssh2 sends 0666 for files otherwise, and a server with umask 0 keeps it.
     mkdir: (p) => done((cb) => sftp.mkdir(p, { mode: 0o755 }, cb)),
-    readStream: (p) => (closed ? failedStream() : parallelReadStream(sftp, p)),
+    readStream: (p, opts) =>
+      closed ? failedStream() : parallelReadStream(sftp, p, { start: opts?.start }),
     writeStream: (p, opts) =>
       closed
         ? failedStream()
         : parallelWriteStream(sftp, p, {
-            flags: opts?.exclusive ? 'wx' : 'w',
+            flags: opts?.start !== undefined ? 'r+' : opts?.exclusive ? 'wx' : 'w',
+            start: opts?.start,
             mode: (opts?.mode ?? 0o644) & 0o777
           }),
     removeFile: (p) => done((cb) => sftp.unlink(p, cb)),

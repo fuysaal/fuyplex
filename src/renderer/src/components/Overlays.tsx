@@ -11,7 +11,8 @@ import type { Settings, ShellInfo } from '../../../shared/types'
 import type { ListenerConnection } from '../../../shared/ipc'
 import type { Snapshot } from '../../../shared/snapshot'
 import type { Overlays as OverlayState } from '../useOverlays'
-import type { FoundLine, OpenWhere } from '../useWorkspace'
+import type { FoundLine } from '../useWorkspace'
+import type { OpenWhere } from '../openWhere'
 import FindAllDialog from './FindAllDialog'
 import TerminalsDialog from './TerminalsDialog'
 import ListenersDialog from './ListenersDialog'
@@ -113,7 +114,9 @@ export default function Overlays({
         />
       )}
       {ui.timeline && <TimelineDialog active={top === 'timeline'} onClose={ui.closeTimeline} />}
-      {ui.tunnels && <TunnelsDialog active={top === 'tunnels'} onClose={ui.closeTunnels} />}
+      {ui.tunnels && settings.tunnelsEnabled && (
+        <TunnelsDialog active={top === 'tunnels'} onClose={ui.closeTunnels} />
+      )}
       {ui.ai && (
         <AiDialog
           active={top === 'ai'}
@@ -141,7 +144,7 @@ export default function Overlays({
           active={top === 'terminals'}
           onClose={ui.closeTerminals}
           onOpen={terminals.open}
-          onOpenContainer={terminals.openContainer}
+          onOpenContainer={settings.containersEnabled ? terminals.openContainer : null}
           onShells={terminals.setShells}
           onInstall={(s) =>
             layouts.open({
@@ -178,6 +181,8 @@ export default function Overlays({
           workspaces={settings.workspacesEnabled ? ui.workspaces : []}
           panes={panes}
           bindings={bindings}
+          features={settings}
+          openIn={settings.hostOpenIn}
           active={top === 'palette'}
           onChoose={(c, where) => {
             ui.closePalette()
@@ -193,6 +198,7 @@ export default function Overlays({
           groups={ui.groups}
           hosts={ui.hosts}
           bindings={bindings}
+          features={settings}
           active={top === 'editor'}
           onSaved={() => {
             ui.closeEditor()

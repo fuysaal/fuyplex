@@ -53,6 +53,8 @@ export interface LockState {
   method: 'password' | 'hello' | 'none'
   masterEnabled: boolean
   helloAvailable: boolean
+  /** False until Windows Hello was looked up (only when the lock or Settings needs it). */
+  helloKnown: boolean
   failures: number
 }
 
@@ -60,11 +62,13 @@ export const IPC = {
   createLocal: 'session:createLocal',
   createSsh: 'session:createSsh',
   sessionCwd: 'session:cwd',
+  revealPath: 'session:revealPath',
   sessionLatency: 'session:latency',
   tunnelsList: 'tunnels:list',
   tunnelsClose: 'tunnels:close',
   write: 'session:write',
   resize: 'session:resize',
+  shown: 'session:shown',
   close: 'session:close',
   data: 'session:data',
   exit: 'session:exit',
@@ -87,6 +91,7 @@ export const IPC = {
   settingsSave: 'settings:save',
   shellsList: 'shells:list',
   keybindingsOpen: 'keybindings:open',
+  settingsOpenFile: 'settings:openFile',
   keybindingsGet: 'keybindings:get',
   keybindingsSave: 'keybindings:save',
   windowMinimize: 'window:minimize',
@@ -147,8 +152,16 @@ export const IPC = {
   logsOpenFolder: 'logs:openFolder',
   logsVerify: 'logs:verify',
   logsReadCast: 'logs:readCast',
+  tabHold: 'tab:hold',
+  tabMove: 'tab:move',
+  tabTake: 'tab:take',
+  tabClaim: 'tab:claim',
+  tabArrived: 'tab:arrived',
+  tabHeld: 'tab:held',
   sessionLoad: 'layout:sessionLoad',
   sessionSave: 'layout:sessionSave',
+  historyLoad: 'layout:historyLoad',
+  historySave: 'layout:historySave',
   workspacesList: 'layout:workspacesList',
   workspacesSave: 'layout:workspacesSave',
   workspacesRemove: 'layout:workspacesRemove',
@@ -190,13 +203,18 @@ export const IPC = {
   listenerConnection: 'listener:connection',
   lockState: 'lock:state',
   lockNow: 'lock:now',
+  lockCheckHello: 'lock:checkHello',
   lockUnlockHello: 'lock:unlockHello',
   lockUnlockPassword: 'lock:unlockPassword',
   lockChanged: 'lock:changed',
   masterSet: 'lock:masterSet',
   masterRemove: 'lock:masterRemove',
-  policyGet: 'policy:get'
+  policyGet: 'policy:get',
+  configChanged: 'config:changed'
 } as const
+
+/** What another Fuyplex window saved. */
+export type ConfigKind = 'settings' | 'keybindings' | 'hosts' | 'snippets' | 'workspaces' | 'all'
 
 export const ERROR_CODES = [
   'INVALID_ARGS',
@@ -241,7 +259,8 @@ export const ERROR_CODES = [
   'NOTHING_FOUND',
   'IMPORT_EXPIRED',
   'NO_PROJECT',
-  'PORT_IN_USE'
+  'PORT_IN_USE',
+  'FEATURE_OFF'
 ] as const
 
 /** Extract a known error code from an Electron-wrapped remote error message. */
@@ -253,6 +272,11 @@ export function extractErrorCode(message: string): string | null {
   return m && (ERROR_CODES as readonly string[]).includes(m[1]) ? m[1] : null
 }
 
+/** A tab on its way to another window; only the windows read it (see layout/movedTab). */
+export type MovedTab = Record<string, unknown>
+/** 'only-tab': the window has no other tab, so a window of its own would change nothing. */
+export type TabMoveResult = 'moved' | 'only-tab'
+
 export interface FuyplexApi {
   /** True only when launched by the e2e harness (FUYPLEX_E2E=1). */
   isE2E: boolean
@@ -262,12 +286,31 @@ export interface FuyplexApi {
   platform: string
   lockState(): Promise<LockState>
   lockNow(): Promise<boolean>
+  /** Looks Windows Hello up, for Settings > Security. */
+  checkHello(): Promise<LockState>
   unlockHello(): Promise<'verified' | 'canceled' | 'unavailable' | 'failed' | 'needs-password'>
   unlockPassword(password: string): Promise<boolean>
   /** Sets or changes the master password (`current` when one is set). */
   setMasterPassword(current: string | null, next: string): Promise<LockState>
   removeMasterPassword(current: string): Promise<LockState>
   onLockChanged(cb: (s: LockState) => void): () => void
+  /** Another window saved settings, hosts, … : load them again. */
+  onConfigChanged(cb: (kind: ConfigKind) => void): () => void
+  /** This window was opened for a tab from another window (`tabTake`). */
+  movedTab: boolean
+  /** Holds back these sessions' output; true once all output before that has arrived. */
+  tabHold(ids: string[]): Promise<boolean>
+  /** `at`: where the tab was dropped (screen), null = a new window. `last`: the window's only tab. */
+  tabMove(p: {
+    ids: string[]
+    tab: MovedTab
+    at: { x: number; y: number } | null
+    last: boolean
+  }): Promise<TabMoveResult>
+  tabTake(): Promise<MovedTab | null>
+  /** This window shows these sessions now: the held output follows. */
+  tabClaim(ids: string[]): void
+  onTabArrived(cb: (tab: MovedTab) => void): () => void
   /** Settings an administrator manages (Group Policy) and the rules that are not settings. */
   getPolicy(): Promise<PolicySummary>
   /** `shell` is the executable actually started (may differ from the setting). */
@@ -281,12 +324,18 @@ export interface FuyplexApi {
     shell?: ShellId,
     startIn?: string,
     /** As administrator, inside the tab (Windows, after UAC). */
-    admin?: boolean
+    admin?: boolean,
+    /** The terminal already shows text: go on below it. */
+    below?: boolean
   ): Promise<{ id: string; shell: string }>
   /** The session's current folder when main can find it out (SSH on Linux), else null. */
   sessionCwd(id: string): Promise<string | null>
+  /** Shows a path printed in a local terminal in the file manager; false = no such file. */
+  revealPath(id: string, path: string, cwd: string | null): Promise<boolean>
   write(id: string, data: string): void
   resize(id: string, cols: number, rows: number): void
+  /** `count` more characters of the session's output are on screen (see SessionManager). */
+  sessionShown(id: string, count: number): void
   close(id: string): void
   onData(cb: (id: string, data: string) => void): () => void
   listHosts(): Promise<Host[]>
@@ -306,7 +355,11 @@ export interface FuyplexApi {
     spec: { hostId: string } | { target: string },
     cols: number,
     rows: number,
-    startIn?: string
+    startIn?: string,
+    /** Session to share the connection (and root shell) of, when splitting its pane. */
+    from?: string,
+    /** Connects again in the same terminal: its earlier output stays. */
+    again?: boolean
   ): Promise<{ id: string }>
   onHostKeyPrompt(cb: (p: HostKeyRequest) => void): () => void
   answerHostKey(requestId: string, accept: boolean): Promise<void>
@@ -325,6 +378,7 @@ export interface FuyplexApi {
   listShells(): Promise<ShellInfo[]>
   /** Create keybindings.json if missing and open it in the default editor. */
   openKeybindingsFile(): Promise<void>
+  openSettingsFile(): Promise<void>
   getKeybindings(): Promise<Record<string, unknown>>
   /** Persist a diff vs defaults (validated in main); resolves to the merged effective map. */
   saveKeybindings(diff: Record<string, Action | null>): Promise<Record<string, Action>>
@@ -414,7 +468,8 @@ export interface FuyplexApi {
   cancelTransfer(id: string): void
   retryTransfer(id: string, overwrite: boolean): void
   /** Drops finished transfers of one pane. */
-  clearTransfers(owner: string): void
+  /** `closed`: the pane is gone; its running copies stop and leave no part files. */
+  clearTransfers(owner: string, closed?: boolean): void
   listTransfers(): Promise<TransferInfo[]>
   onTransfer(cb: (t: TransferInfo) => void): () => void
   /** Opens a saved RDP host in the Windows Remote Desktop client. */
@@ -442,6 +497,10 @@ export interface FuyplexApi {
   loadSession(): Promise<Snapshot | null>
   /** Stores the current tabs (null forgets them). */
   saveSession(s: Snapshot | null): void
+  /** What the terminals of the last run showed, by their pane id in that session. */
+  loadHistory(): Promise<Record<string, string>>
+  /** Stores it encrypted (null forgets it). */
+  saveHistory(h: Record<string, string> | null): void
   listWorkspaces(): Promise<Workspace[]>
   /** Adds (no id) or replaces a workspace. */
   saveWorkspace(w: { id?: string; name: string; snapshot: Snapshot }): Promise<Workspace>

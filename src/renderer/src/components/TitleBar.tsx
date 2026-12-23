@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MAX_TAB_TITLE, type Tab } from '../layout/tabs'
 import type { TabIcon } from '../layout/tabIcon'
+import { useTabDrag } from '../layout/tabDrag'
 import Logo from './Logo'
 import { chordLabel } from '../keys/chordLabel'
 import { groupShells } from '../../../shared/shells'
@@ -12,6 +13,7 @@ import {
   FolderIcon,
   FileIcon,
   GearIcon,
+  KeyboardIcon,
   MaximizeGlyph,
   MinimizeGlyph,
   PlusIcon,
@@ -41,6 +43,10 @@ interface Props {
   renaming: string | null
   onActivate(id: string): void
   onClose(id: string): void
+  /** The tab was dragged to place `to`. */
+  onMove(id: string, to: number): void
+  /** The tab was dropped away from the bar, at this place on the screen. */
+  onDetach(id: string, at: { x: number; y: number }): void
   onNew(): void
   /** Installed terminal types with their shortcut, for the new-tab menu. */
   shells: Array<{ shell: ShellInfo; chord: string | null }>
@@ -53,6 +59,7 @@ interface Props {
   project?: string | null
   onOpenProject?(): void
   onOpenSettings(): void
+  onOpenShortcuts(): void
   /** Opens the command palette (hosts, snippets, commands). */
   onOpenPalette?(): void
   /** Shortcut that opens the palette, shown in the search box. */
@@ -194,6 +201,8 @@ export default function TitleBar({
   renaming,
   onActivate,
   onClose,
+  onMove,
+  onDetach,
   onNew,
   shells,
   onNewShell,
@@ -202,6 +211,7 @@ export default function TitleBar({
   project,
   onOpenProject,
   onOpenSettings,
+  onOpenShortcuts,
   onOpenPalette,
   paletteChord,
   sidebarOpen,
@@ -211,6 +221,7 @@ export default function TitleBar({
 }: Props): React.JSX.Element {
   const api = window.fuyplex
   const maximized = useMaximized()
+  const drag = useTabDrag(onMove, onDetach)
   return (
     <div className="titlebar">
       <div className="titlebar-start">
@@ -243,11 +254,19 @@ export default function TitleBar({
               key={t.id}
               role="tab"
               aria-selected={t.id === active}
-              className={'tab' + (t.id === active ? ' active' : '') + (tag ? ` tag-${tag}` : '')}
+              data-tab={t.id}
+              className={
+                'tab' +
+                (t.id === active ? ' active' : '') +
+                (drag.id === t.id ? (drag.away ? ' dragging away' : ' dragging') : '') +
+                (tag ? ` tag-${tag}` : '')
+              }
               title={tag ? `${t.title} — ${HOST_TAG_LABEL[tag]}` : t.title}
               onMouseDown={(e) => {
-                if (e.button === 0) onActivate(t.id)
-                else if (e.button === 1) onClose(t.id)
+                if (e.button === 0) {
+                  onActivate(t.id)
+                  if (renaming !== t.id) drag.start(t.id, e)
+                } else if (e.button === 1) onClose(t.id)
               }}
               onDoubleClick={() => onStartRename(t.id)}
             >
@@ -369,6 +388,14 @@ export default function TitleBar({
         )}
         <button
           className="titlebar-action"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts"
+          onClick={onOpenShortcuts}
+        >
+          <KeyboardIcon size={15} />
+        </button>
+        <button
+          className="titlebar-action"
           aria-label="Settings"
           title="Settings (Ctrl+,)"
           onClick={onOpenSettings}
@@ -397,6 +424,11 @@ export default function TitleBar({
           <CloseGlyph />
         </button>
       </div>
+      {drag.away && tabs.length > 1 && (
+        <div className="tab-away-hint" role="status">
+          Release to move the tab to a new window
+        </div>
+      )}
     </div>
   )
 }

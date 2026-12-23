@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { waitForShell } from '../helpers/shellReady'
-import { openGroup } from '../helpers/settingsGroups'
 
 test('a risky choice gets a badge and marks its pane; the defaults show none', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-e2e-risk-'))
@@ -23,7 +22,6 @@ test('a risky choice gets a badge and marks its pane; the defaults show none', a
     await expect(nav.locator('.nav-risk-dot')).toHaveCount(0)
 
     await nav.getByRole('button', { name: 'Features' }).click()
-    await openGroup(s, 'Connections')
     await s.getByLabel(/Reverse-shell listener/).check()
     const badge = s.getByRole('note', { name: /Lowers security: Lets Fuyplex open ports/ })
     await expect(badge).toBeVisible()
@@ -35,7 +33,6 @@ test('a risky choice gets a badge and marks its pane; the defaults show none', a
       await page.screenshot({ path: path.join(process.env.FUYPLEX_SHOTS, 'risk-badge.png') })
     }
 
-    await openGroup(s, 'Connections')
     await s.getByLabel(/Reverse-shell listener/).uncheck()
     await expect(badge).toHaveCount(0)
     await expect(nav.locator('.nav-risk-dot')).toHaveCount(0)

@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { extname, join, win32 } from 'node:path'
 import type * as NodePty from 'node-pty'
 import type { Session } from './types'
 import { createElevatedSession, type ElevatedDeps } from './elevatedPty'
+import { localPath } from './localPath'
 import { isAbsoluteWinPath } from '../../shared/keyPath'
 import type { ShellInfo, ShellKind } from '../../shared/types'
 import { bashPS1, cmdPrompt, powershellPrompt, type Fixed, type Part } from '../../shared/prompt'
@@ -104,14 +105,36 @@ export function decodeOutput(b: Buffer): string {
   return (utf16 ? b.toString('utf16le') : b.toString('utf8')).replace(/^\ufeff/, '')
 }
 
-const defaultRun: RunFn = (exe, args) => {
-  try {
-    return decodeOutput(
-      execFileSync(exe, args, { windowsHide: true, timeout: 4000, maxBuffer: 1024 * 1024 })
-    )
-  } catch {
+/** Runs a helper without holding up the app; null on failure. */
+export type AskFn = (exe: string, args: string[]) => Promise<string | null>
+
+const ask: AskFn = (exe, args) =>
+  new Promise((done) => {
+    const o = { windowsHide: true, timeout: 4000, maxBuffer: 1024 * 1024, encoding: 'buffer' }
+    try {
+      execFile(exe, args, o as { encoding: 'buffer' }, (err, out) =>
+        done(err ? null : decodeOutput(out))
+      )
+    } catch {
+      done(null)
+    }
+  })
+
+/**
+ * Runs `find` with helpers that take a while: the first pass only notes what it asks for,
+ * the second one gets the answers, which were collected side by side.
+ */
+export async function withAnswers<T>(find: (run: RunFn) => T, askFn: AskFn): Promise<T> {
+  const answers = new Map<string, Promise<string | null>>()
+  const key = (exe: string, args: string[]): string => JSON.stringify([exe, args])
+  const first = find((exe, args) => {
+    answers.set(key(exe, args), askFn(exe, args))
     return null
-  }
+  })
+  if (answers.size === 0) return first
+  const ready = new Map<string, string | null>()
+  await Promise.all([...answers].map(async ([k, v]) => ready.set(k, await v)))
+  return find((exe, args) => ready.get(key(exe, args)) ?? null)
 }
 
 /** WSL distributions (default first); Docker Desktop's internal ones are left out. */
@@ -350,7 +373,43 @@ export function detectShells(
   )
 }
 
-let cache: { at: number; shells: ShellInfo[] } | null = null
+/**
+ * A list that is slow to make. After `ttl` ms the old one is still given at once while a new
+ * one is made; `fresh` waits for a list made no earlier than now.
+ */
+export function remembered<T>(
+  make: () => Promise<T>,
+  ttl: number,
+  now: () => number = Date.now
+): (fresh?: boolean) => Promise<T> {
+  let last: { at: number; value: T } | null = null
+  let making: Promise<T> | null = null
+  let started = 0
+  let kept = 0
+  const renew = (): Promise<T> => {
+    const turn = ++started
+    const mine = make()
+      .then((value) => {
+        // One that started earlier but took longer must not replace a newer list.
+        if (turn > kept) {
+          kept = turn
+          last = { at: now(), value }
+        }
+        return value
+      })
+      .finally(() => {
+        if (making === mine) making = null
+      })
+    making = mine
+    return mine
+  }
+  return async (fresh = false) => {
+    if (fresh) return renew()
+    if (!last) return making ?? renew()
+    if (now() - last.at >= ttl && !making) renew().catch(() => {})
+    return last.value
+  }
+}
 
 function etcShells(): string[] {
   try {
@@ -361,18 +420,23 @@ function etcShells(): string[] {
 }
 
 /** A shell setting that can start: a detected terminal id, a program on PATH or a full path. */
-export function isKnownShell(v: string): boolean {
-  return installedShells().some((s) => s.id === v) || isShellResolvable(v, which)
+export function isKnownShell(v: string, shells: readonly ShellInfo[]): boolean {
+  return shells.some((s) => s.id === v) || isShellResolvable(v, which)
 }
 
 /** detectShells with the real helpers; remembered for 30 s (wsl -l can take a second). */
-export function installedShells(): ShellInfo[] {
-  if (cache && Date.now() - cache.at < 30_000) return cache.shells
-  const shells = IS_WIN
-    ? detectShells(which, process.env, fileExists, defaultRun)
-    : detectUnixShells(process.env, fileExists, etcShells(), process.platform)
-  cache = { at: Date.now(), shells }
-  return cache.shells
+export const installedShells = remembered(
+  async () =>
+    IS_WIN
+      ? withAnswers((run) => detectShells(which, process.env, fileExists, run), ask)
+      : detectUnixShells(process.env, fileExists, etcShells(), process.platform),
+  30_000
+)
+
+/** The detected terminal `id`; looked for again when it is not in the remembered list. */
+export async function findShell(id: string): Promise<ShellInfo | undefined> {
+  const has = (s: ShellInfo): boolean => s.id === id
+  return (await installedShells()).find(has) ?? (await installedShells(true)).find(has)
 }
 
 /**
@@ -473,12 +537,11 @@ export const BASH_NOCASE =
   'cd() { if [ $# -eq 1 ] && [ "${1#-}" = "$1" ]; then ' +
   'local __m; __m=$(__fuy_cifind "$1") && set -- "$__m"; fi; builtin cd "$@"; }; }; '
 
-/** -EncodedCommand avoids every quoting rule of the Windows command line. */
-const encoded = (script: string): string[] => [
-  '-NoExit',
-  '-EncodedCommand',
-  Buffer.from(script, 'utf16le').toString('base64')
-]
+/**
+ * In plain sight rather than -EncodedCommand, which security software distrusts.
+ * node-pty quotes each argument, so the script arrives as one piece.
+ */
+const startup = (script: string): string[] => ['-NoExit', '-Command', script]
 
 /** A prompt Fuyplex draws instead of the shell's own (Settings > Prompt). */
 export interface PromptSpec {
@@ -511,11 +574,11 @@ export function shellIntegration(
   switch (kind) {
     case 'pwsh':
       return {
-        args: encoded(`${pre}${profile.fileColours ? PS_PLAIN_FILES : PS_DIR_COLOUR}; ${ps}`),
+        args: startup(`${pre}${profile.fileColours ? PS_PLAIN_FILES : PS_DIR_COLOUR}; ${ps}`),
         env: {}
       }
     case 'powershell':
-      return { args: encoded(pre + ps), env: {} }
+      return { args: startup(pre + ps), env: {} }
     case 'cmd': {
       // $e]9;9;$p$e\ is the folder report; the rest is Fuyplex's or the user's prompt.
       const own = prompt
@@ -605,14 +668,16 @@ export function createPtySession(opts: {
   startIn?: string
   /** Fuyplex's prompt instead of the shell's own. */
   prompt?: PromptSpec | null
-  /** Add NO_TELEMETRY_ENV (Settings > Features). */
+  /** Add NO_TELEMETRY_ENV (Settings > General). */
   noTelemetry?: boolean
-  /** bash: case-insensitive Tab and cd (Settings > Features). */
+  /** bash: case-insensitive Tab and cd (Settings > General). */
   noCase?: boolean
   /** Fuyplex colours file lists itself (Settings > Appearance). */
   fileColours?: boolean
   /** Run as administrator through the admin broker (Windows; see elevatedPty.ts). */
   admin?: ElevatedDeps
+  /** The terminal already shows text: go on below it instead of clearing the screen. */
+  below?: boolean
 }): Session {
   const prof = opts.profile ?? {}
   const integ = shellIntegration(opts.shell, process.env, opts.prompt ?? null, {
@@ -646,22 +711,26 @@ export function createPtySession(opts: {
     ...integ.env,
     TERM: 'xterm-256color'
   } as Record<string, string>
+  const fileOf = (p: string, from: string | null): Promise<string | null> =>
+    localPath(p, from, { kind, wslArgs: kind === 'wsl' ? prof.args : undefined })
   if (opts.admin) {
     // The same shell, arguments and integration, started by the elevated helper.
     const clean = Object.fromEntries(
       Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string')
     )
-    return createElevatedSession(
+    const session = createElevatedSession(
       { file: opts.shell, args, cwd, env: clean, cols: opts.cols, rows: opts.rows },
       opts.admin
     )
+    return Object.assign(session, { fileOf })
   }
   const pty = loadNodePty().spawn(programPath(opts.shell), args, {
     name: 'xterm-256color',
     cols: opts.cols,
     rows: opts.rows,
     cwd,
-    env
+    env,
+    ...(IS_WIN && opts.below ? { conptyInheritCursor: true } : {})
   })
   return {
     write: (d) => {
@@ -685,11 +754,26 @@ export function createPtySession(opts: {
         /* already exited */
       }
     },
+    pause: () => {
+      try {
+        pty.pause()
+      } catch {
+        /* pty already gone */
+      }
+    },
+    resume: () => {
+      try {
+        pty.resume()
+      } catch {
+        /* pty already gone */
+      }
+    },
     onData: (cb) => {
       pty.onData(cb)
     },
     onExit: (cb) => {
       pty.onExit((e) => cb(e.exitCode))
-    }
+    },
+    fileOf
   }
 }

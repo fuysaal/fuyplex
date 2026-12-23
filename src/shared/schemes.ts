@@ -27,10 +27,10 @@ export const SCHEMES: readonly Scheme[] = [
     selectionBackground: '#4a4a4f',
     ansi: [
       '#000000',
-      '#c23621',
+      '#e34b35',
       '#25bc24',
       '#adad27',
-      '#492ee1',
+      '#7a66ff',
       '#d338d3',
       '#33bbc8',
       '#cbcccd',
@@ -38,7 +38,7 @@ export const SCHEMES: readonly Scheme[] = [
       '#fc391f',
       '#31e722',
       '#eaec23',
-      '#5833ff',
+      '#8f82ff',
       '#f935f8',
       '#14f0f0',
       '#e9ebeb'
@@ -64,11 +64,11 @@ export const SCHEMES: readonly Scheme[] = [
       '#6e6e73',
       '#86868b',
       '#d9302c',
-      '#248f40',
+      '#1f873a',
       '#9c6a00',
       '#0a6ff0',
       '#ad44c4',
-      '#0e8496',
+      '#0c8092',
       '#48484a'
     ]
   },

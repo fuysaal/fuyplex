@@ -56,6 +56,9 @@ const RAW = [
   def('tab.close', 'Close tab', 'Tabs', 'ctrl+shift+w'),
   def('tab.next', 'Next tab', 'Tabs', 'ctrl+tab'),
   def('tab.prev', 'Previous tab', 'Tabs', 'ctrl+shift+tab'),
+  def('tab.moveLeft', 'Move tab left', 'Tabs', 'ctrl+shift+pageup'),
+  def('tab.moveRight', 'Move tab right', 'Tabs', 'ctrl+shift+pagedown'),
+  def('tab.detach', 'Move tab to new window', 'Tabs'),
   def('tab.rename', 'Rename tab', 'Tabs', 'f2'),
   def('pane.resizeLeft', 'Resize pane left', 'Panes', 'ctrl+alt+arrowleft'),
   def('pane.resizeUp', 'Resize pane up', 'Panes', 'ctrl+alt+arrowup'),
@@ -67,6 +70,9 @@ const RAW = [
   def('term.pageDown', 'Scroll page down', 'Terminal', 'shift+pagedown'),
   def('term.scrollTop', 'Scroll to top', 'Terminal', 'ctrl+home'),
   def('term.scrollBottom', 'Scroll to bottom', 'Terminal', 'ctrl+end'),
+  def('term.prevCommand', 'Go to previous command', 'Terminal', 'ctrl+arrowup'),
+  def('term.nextCommand', 'Go to next command', 'Terminal', 'ctrl+arrowdown'),
+  def('term.selectOutput', 'Select output of the command', 'Terminal', 'ctrl+alt+shift+arrowup'),
   def('palette.open', 'Quick connect', 'App', 'ctrl+k'),
   def('sidebar.toggle', 'Toggle hosts sidebar', 'App', 'ctrl+b'),
   def(
@@ -91,6 +97,7 @@ const RAW = [
   def('tunnels.open', 'Tunnels (port forwards)', 'App', 'ctrl+shift+t'),
   def('ai.ask', 'Ask the local AI (command or explanation)', 'Terminal', 'ctrl+shift+i'),
   def('settings.open', 'Settings', 'App', 'ctrl+,', 'ctrl+alt+s'),
+  def('settings.openFile', 'Open settings.json', 'App'),
   def('app.lock', 'Lock Fuyplex', 'App', 'ctrl+alt+l'),
   def('help.tour', 'Guided tour', 'App')
 ] as const

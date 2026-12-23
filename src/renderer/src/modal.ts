@@ -15,8 +15,8 @@ export const setModalOpen = (v: boolean): void => {
 export function focusActiveTerminal(): void {
   const q = (s: string): HTMLElement | null => document.querySelector<HTMLElement>(s)
   const el =
-    q('.tab-pane.active .pane.focused .xterm-helper-textarea') ??
-    q('.tab-pane.active .xterm-helper-textarea')
+    q('.tab-pane.active .pane.focused .terminal-host:not(.covered) .xterm-helper-textarea') ??
+    q('.tab-pane.active .terminal-host:not(.covered) .xterm-helper-textarea')
   el?.focus()
 }
 

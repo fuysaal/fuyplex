@@ -53,6 +53,18 @@ function rects(
   return out
 }
 
+/** The leaf with the most room, and the side of it that is longer on screen (aspect = width / height of the tab). */
+export function roomiest(tree: Node, aspect: number): { id: PaneId; dir: Dir } {
+  let best: { id: PaneId; dir: Dir } = { id: leaves(tree)[0], dir: 'row' }
+  let area = 0
+  for (const [id, r] of rects(tree)) {
+    if (r.w * r.h <= area + EPS) continue
+    area = r.w * r.h
+    best = { id, dir: r.w * aspect >= r.h ? 'row' : 'column' }
+  }
+  return best
+}
+
 const overlap = (a0: number, a1: number, b0: number, b1: number): number =>
   Math.min(a1, b1) - Math.max(a0, b0)
 

@@ -88,10 +88,9 @@ const windowsPowerShell = (): string =>
 /** Runs a script with Windows PowerShell (always present) and resolves its exit code. */
 export const runPowerShell: RunPs = (script) =>
   new Promise((resolve) => {
-    const encoded = Buffer.from(script, 'utf16le').toString('base64')
     execFile(
       windowsPowerShell(),
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      ['-NoProfile', '-NonInteractive', '-Command', script],
       { windowsHide: true, timeout: 5 * 60_000 },
       (err) => {
         if (!err) return resolve(0)

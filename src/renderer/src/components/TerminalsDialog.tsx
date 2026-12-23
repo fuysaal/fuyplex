@@ -8,8 +8,8 @@ import type { ShellInfo } from '../../../shared/types'
 interface Props {
   active: boolean
   onOpen(id: string): void
-  /** Opens a shell in a container or pod in a new tab. */
-  onOpenContainer(t: ContainerTarget): void
+  /** Opens a shell in a container or pod in a new tab; null: containers are switched off. */
+  onOpenContainer: ((t: ContainerTarget) => void) | null
   /** Opens a PowerShell tab that runs the install command. */
   onInstall(s: InstallableShell): void
   onClose(): void
@@ -108,12 +108,14 @@ export default function TerminalsDialog({
               ))}
             </>
           )}
-          <ContainersSection
-            onOpen={(t) => {
-              onClose()
-              onOpenContainer(t)
-            }}
-          />
+          {onOpenContainer && (
+            <ContainersSection
+              onOpen={(t) => {
+                onClose()
+                onOpenContainer(t)
+              }}
+            />
+          )}
           <p className="hint">
             Developer PowerShell and Developer Command Prompt appear when Visual Studio or its Build
             Tools are installed; Cmder when CMDER_ROOT is set.

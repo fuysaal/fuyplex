@@ -16,8 +16,14 @@ files:
   - '!node_modules/@serialport/bindings-cpp/src/**'
   - '!node_modules/node-pty/prebuilds/**'
   - 'node_modules/node-pty/prebuilds/${platform}-${arch}/**'
+  # Spare copies of OpenConsole.exe / conpty.dll (Windows' own ConPTY is used): programs
+  # nobody runs only give antivirus tools more to be suspicious of.
+  - '!node_modules/node-pty/third_party/**'
+  - '!node_modules/node-pty/build/Release/conpty/**'
+  - '!node_modules/node-pty/prebuilds/*/conpty/**'
   - '!node_modules/@serialport/bindings-cpp/prebuilds/**'
   - 'node_modules/@serialport/bindings-cpp/prebuilds/${platform}-*/**'
+  - '!node_modules/@serialport/bindings-cpp/prebuilds/win32-{arm64,ia32}/**'
 extraFiles:
   - from: resources/THIRD_PARTY_NOTICES.txt
     to: THIRD_PARTY_NOTICES.txt
@@ -104,4 +110,7 @@ nsis:
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
+  # elevate.exe is for electron-updater, which Fuyplex does not use. The portable target has
+  # no such option; scripts/after-pack.cjs sets it there.
+  packElevateHelper: false
 npmRebuild: false

@@ -95,7 +95,7 @@ test('PowerShell 7 listing: folders and scripts get the macOS colours', async ()
   const p = await painted()
   // Folder blue, program red (bright slots of the dark Graphite scheme); notes.txt stays
   // plain and run.ps1 keeps the colour PowerShell 7 gives .ps1 files itself.
-  expect(p.find((x) => x.text === 'folderA')?.color).toBe('#5833ff')
+  expect(p.find((x) => x.text === 'folderA')?.color).toBe('#8f82ff')
   expect(p.find((x) => x.text === 'tool.cmd')?.color).toBe('#fc391f')
   await page.screenshot({ path: path.resolve('test-results/screens/listing-pwsh.png') })
 })

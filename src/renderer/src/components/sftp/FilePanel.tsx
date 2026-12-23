@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FileEntry, Side } from '../../../../shared/sftp'
 import {
   ArrowDownIcon,
@@ -41,6 +41,8 @@ interface Props {
   /** Remote panel before login. */
   disabled?: boolean
   onNavigate(path: string): void
+  /** Tells when a name is being typed or a question is open. */
+  onBusy?: (busy: boolean) => void
   onRefresh(): void
   onMkdir(name: string): Promise<void>
   onRename(entry: FileEntry, name: string): Promise<void>
@@ -112,6 +114,10 @@ export default function FilePanel(props: Props): React.JSX.Element {
     setEdit(null)
     setOpError(null)
   }
+
+  const { onBusy } = props
+  const busy = edit !== null || confirm !== null || typed !== null
+  useEffect(() => onBusy?.(busy), [onBusy, busy])
 
   const run = (p: Promise<void>): void => {
     setOpError(null)

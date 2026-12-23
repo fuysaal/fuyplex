@@ -118,3 +118,20 @@ test('session and workspace files', () => {
   again.remove(ws.id)
   expect(again.list()).toEqual([])
 })
+
+test('the same session is not written to disk again', () => {
+  const file = path.join(dir, 'session.json')
+  const s = new SessionStore(file)
+  const snap = takeSnapshot(state, specs, () => null)
+  s.save(snap)
+  const old = new Date(2020, 0, 1)
+  fs.utimesSync(file, old, old)
+  s.save(takeSnapshot(state, specs, () => null))
+  expect(fs.statSync(file).mtimeMs).toBe(old.getTime())
+  s.save({ ...snap, tabs: snap.tabs.slice(0, 1), active: 0 })
+  expect(fs.statSync(file).mtimeMs).not.toBe(old.getTime())
+  // A file removed by someone else is written again.
+  fs.rmSync(file)
+  s.save({ ...snap, tabs: snap.tabs.slice(0, 1), active: 0 })
+  expect(fs.existsSync(file)).toBe(true)
+})

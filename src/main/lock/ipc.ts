@@ -44,6 +44,7 @@ export function registerLockIpc(
   const plain = (): Map<string, string> => d.hosts.allSecrets()
   ipcMain.handle(IPC.lockState, () => d.lock.state())
   ipcMain.handle(IPC.lockNow, () => d.lock.lock())
+  ipcMain.handle(IPC.lockCheckHello, () => d.lock.checkHello())
   ipcMain.handle(IPC.lockUnlockHello, () => d.lock.unlockHello())
   ipcMain.handle(IPC.lockUnlockPassword, (_e, p: unknown) => {
     const pw = (p as { password?: unknown } | null)?.password

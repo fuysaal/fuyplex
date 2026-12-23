@@ -1,4 +1,4 @@
-import { BrowserWindow, session } from 'electron'
+import { app, BrowserWindow, session } from 'electron'
 import { join } from 'path'
 import { testHooksAllowed } from './testHooks'
 import icon from '../../resources/icon.png?asset'
@@ -50,7 +50,12 @@ export function firstPaintColor(theme: 'dark' | 'light'): string {
   return theme === 'light' ? '#ffffff' : '#141414'
 }
 
-export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindow {
+export function createMainWindow(
+  theme: 'dark' | 'light' = 'dark',
+  bounds: Partial<Electron.Rectangle> = {},
+  /** The window opens for a tab moved out of another one. */
+  forMovedTab = false
+): BrowserWindow {
   installCsp()
   installPermissionHandlers()
   session.defaultSession.setSpellCheckerLanguages([])
@@ -60,16 +65,22 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
   const win = new BrowserWindow({
     width: 1100,
     height: 700,
+    ...bounds,
     show: false,
     frame: false,
     fullscreenable: true,
     titleBarStyle: 'hidden',
     backgroundColor: firstPaintColor(theme),
-    icon: WINDOW_ICON,
+    // The installed Windows program carries the same icon in its exe; decoding the PNG
+    // would only delay the window.
+    ...(app.isPackaged && process.platform === 'win32' ? {} : { icon: WINDOW_ICON }),
     webPreferences: {
       ...WINDOW_WEB_PREFERENCES,
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: testHooksAllowed() ? ['--fuyplex-e2e'] : []
+      additionalArguments: [
+        ...(testHooksAllowed() ? ['--fuyplex-e2e'] : []),
+        ...(forMovedTab ? ['--fuyplex-moved-tab'] : [])
+      ]
     }
   })
 

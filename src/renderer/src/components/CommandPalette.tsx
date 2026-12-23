@@ -4,7 +4,7 @@ import type { Workspace } from '../../../shared/snapshot'
 import type { ContainerLists } from '../../../shared/containers'
 import type { Host, Snippet } from '../../../shared/types'
 import type { Action } from '../../../shared/actions'
-import type { OpenWhere } from '../useWorkspace'
+import { openWhere, type HostOpenIn, type OpenWhere } from '../openWhere'
 import { readUsage } from '../hostUsage'
 import {
   ContainerIcon,
@@ -15,7 +15,17 @@ import {
   SlidersIcon,
   TerminalIcon
 } from './Icons'
-import { buildRows, initialIndex, parseSlash, type PaletteChoice, type Row } from './paletteRows'
+import type { FeatureSettings } from '../../../shared/featureSwitches'
+import type { SettingsView } from './settings/searchIndex'
+import {
+  buildRows,
+  initialIndex,
+  parseSlash,
+  slashOn,
+  type PaletteChoice,
+  type Row,
+  type SlashId
+} from './paletteRows'
 
 export type { PaletteChoice }
 
@@ -28,6 +38,10 @@ interface Props {
   panes: readonly string[]
   /** chord → action, for the shortcut shown next to each command. */
   bindings: Record<string, Action>
+  /** Which features are on; the others offer nothing here. */
+  features: FeatureSettings & SettingsView
+  /** Where Enter opens a row; Ctrl+Enter does the other one. */
+  openIn: HostOpenIn
   active: boolean
   onChoose(c: PaletteChoice, where: OpenWhere): void
   onClose(): void
@@ -56,11 +70,11 @@ function containerNote(kind: Engine, l: ContainerLists[Engine] | null, searched:
   return kind === 'docker' ? 'No running containers.' : 'No running pods.'
 }
 
-const HINTS: ReadonlyArray<{ fill: string; text: string }> = [
-  { fill: '/help ', text: 'everything' },
-  { fill: '/hosts ', text: 'all hosts' },
-  { fill: '/docker ', text: 'containers' },
-  { fill: '/snippets ', text: 'commands' }
+const HINTS: ReadonlyArray<{ id: SlashId; text: string }> = [
+  { id: 'help', text: 'everything' },
+  { id: 'hosts', text: 'all hosts' },
+  { id: 'docker', text: 'containers' },
+  { id: 'snippets', text: 'commands' }
 ]
 
 export default function CommandPalette({
@@ -69,6 +83,8 @@ export default function CommandPalette({
   workspaces = [],
   panes,
   bindings,
+  features,
+  openIn,
   active,
   onChoose,
   onClose
@@ -84,7 +100,9 @@ export default function CommandPalette({
   const list = useRef<HTMLDivElement>(null)
 
   // Read at once, so a container's name is known by the time it is typed.
+  const containers = features.containersEnabled
   useEffect(() => {
+    if (!containers) return
     let live = true
     window.fuyplex.containersList(null, 'docker').then(
       (l) => live && setDocker(l.docker),
@@ -93,9 +111,10 @@ export default function CommandPalette({
     return () => {
       live = false
     }
-  }, [])
+  }, [containers])
   // Pods are asked for on /k8s only: the cluster may be remote and want a sign-in.
-  const mode = parseSlash(query)?.id ?? null
+  const slash = parseSlash(query)?.id ?? null
+  const mode = slash && slashOn(slash, features) ? slash : null
   const wantPods = mode === 'k8s'
   useEffect(() => {
     if (!wantPods) return
@@ -112,8 +131,19 @@ export default function CommandPalette({
 
   const rows = useMemo(
     () =>
-      buildRows(query, { hosts, snippets, workspaces, bindings, docker, k8s, usage, panes, now }),
-    [query, hosts, snippets, workspaces, bindings, docker, k8s, usage, panes, now]
+      buildRows(query, {
+        hosts,
+        snippets,
+        workspaces,
+        bindings,
+        docker,
+        k8s,
+        usage,
+        panes,
+        features,
+        now
+      }),
+    [query, hosts, snippets, workspaces, bindings, docker, k8s, usage, panes, features, now]
   )
   const at = moved === null ? -1 : rows.findIndex((r) => r.key === moved)
   const sel = at >= 0 ? at : initialIndex(query, rows)
@@ -142,11 +172,11 @@ export default function CommandPalette({
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const row = rows[sel]
-      if (row) run(row, e.ctrlKey ? 'splitRight' : 'tab')
+      if (row) run(row, openWhere(e.ctrlKey, openIn))
     } else if (e.key === 'Tab' && !e.shiftKey && rows[sel] && 'fill' in rows[sel].choice) {
       // "/do" + Tab completes the command, as in a shell.
       e.preventDefault()
-      run(rows[sel], 'tab')
+      run(rows[sel], openWhere(false, openIn))
     }
   }
 
@@ -175,7 +205,9 @@ export default function CommandPalette({
         ref={input}
         data-autofocus
         className="field palette-input"
-        placeholder="Host, container or user@server:port"
+        placeholder={
+          containers ? 'Host, container or user@server:port' : 'Host or user@server:port'
+        }
         aria-label="Search"
         spellCheck={false}
         value={query}
@@ -195,7 +227,7 @@ export default function CommandPalette({
               aria-selected={i === sel}
               className={'palette-row' + (i === sel ? ' selected' : '')}
               onMouseMove={() => i !== sel && setMoved(r.key)}
-              onClick={(e) => run(r, e.ctrlKey ? 'splitRight' : 'tab')}
+              onClick={(e) => run(r, openWhere(e.ctrlKey, openIn))}
             >
               <RowIcon choice={r.choice} />
               <span className="palette-label">{r.label}</span>
@@ -215,20 +247,24 @@ export default function CommandPalette({
         )}
       </div>
       <div className="palette-hints">
-        {HINTS.map((h) => (
+        {HINTS.filter((h) => slashOn(h.id, features)).map((h) => (
           <button
-            key={h.fill}
+            key={h.id}
             type="button"
             tabIndex={-1}
-            aria-label={`${h.fill.trim()}: ${h.text}`}
+            aria-label={`/${h.id}: ${h.text}`}
             onClick={() => {
-              search(h.fill)
+              search(`/${h.id} `)
               input.current?.focus()
             }}
           >
-            <code>{h.fill.trim()}</code> {h.text}
+            <code>/{h.id}</code> {h.text}
           </button>
         ))}
+        <span className="palette-keys">
+          Enter: {openIn === 'tab' ? 'new tab' : 'in this tab'} · Ctrl+Enter:{' '}
+          {openIn === 'tab' ? 'in this tab' : 'new tab'}
+        </span>
       </div>
     </Dialog>
   )

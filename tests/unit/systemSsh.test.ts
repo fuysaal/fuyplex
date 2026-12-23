@@ -168,9 +168,13 @@ describe('Windows OpenSSH arguments', () => {
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { utils } from 'ssh2'
+import { Server } from 'ssh2'
+import { ed25519Pair } from '../helpers/ed25519'
 import { startSftpServer, type SftpTestServer } from '../helpers/sftpServer'
 import {
+  ASKPASS_ARGS,
+  proxyWithoutAskpass,
+  withoutProxyAskpass,
   AskpassServer,
   askpassVia,
   classifyAskpass,
@@ -180,7 +184,7 @@ import {
   openSystemSftp,
   probeHostKey,
   trustForOpenSsh,
-  writeProxyHelper,
+  proxyHelper,
   PROXY_HELPER_ENV
 } from '../../src/main/sessions/systemSsh'
 import { openProxy } from '../../src/main/sessions/proxy'
@@ -261,6 +265,7 @@ describe.runIf(ssh !== null)('SFTP through Windows OpenSSH (real ssh.exe)', () =
   let server: SftpTestServer
   let root: string
   let askpass: AskpassServer
+  let helpers: string
   beforeAll(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-syssh-'))
     fs.mkdirSync(path.join(root, 'home'), { recursive: true })
@@ -269,9 +274,12 @@ describe.runIf(ssh !== null)('SFTP through Windows OpenSSH (real ssh.exe)', () =
       root,
       user: 'tester',
       password: 'pw-123',
-      hostKey: utils.generateKeyPairSync('ed25519').private
+      hostKey: ed25519Pair().private
     })
-    askpass = new AskpassServer(path.join(root, 'askpass'))
+    // The shipped helpers, in a folder like C:\\Program Files or a user name with ş.
+    helpers = path.join(root, 'Prögram Files ş', 'helpers')
+    fs.cpSync('resources/helpers', helpers, { recursive: true })
+    askpass = new AskpassServer(helpers)
   })
   afterAll(async () => {
     askpass.close()
@@ -313,7 +321,10 @@ describe.runIf(ssh !== null)('SFTP through Windows OpenSSH (real ssh.exe)', () =
         ssh!,
         [...isolate, ...systemSshArgs(target, 'sftp')],
         reg.env,
-        reg.release
+        reg.release,
+        undefined,
+        undefined,
+        reg.cwd
       )
     }
 
@@ -360,7 +371,8 @@ describe.runIf(ssh !== null)('SFTP through Windows OpenSSH (real ssh.exe)', () =
         reg.env,
         reg.release,
         undefined,
-        stop.signal
+        stop.signal,
+        reg.cwd
       )
     ).rejects.toThrow('cancelled')
     expect(Date.now() - t0).toBeLessThan(10000)
@@ -370,7 +382,7 @@ describe.runIf(ssh !== null)('SFTP through Windows OpenSSH (real ssh.exe)', () =
     const seen: string[] = []
     const { socks, http } = testProxies(seen)
     const ports = { socks5: await listenOn(socks), http: await listenOn(http) }
-    const helper = writeProxyHelper(path.join(root, 'helper'))
+    const helper = proxyHelper(helpers)
     try {
       for (const type of ['socks5', 'http'] as const) {
         // A name only the proxy knows: a direct connection could not find it.
@@ -401,7 +413,10 @@ describe.runIf(ssh !== null)('SFTP through Windows OpenSSH (real ssh.exe)', () =
             ...systemSshArgs(target, 'sftp', undefined, helper)
           ],
           { ...reg.env, ...PROXY_HELPER_ENV },
-          reg.release
+          reg.release,
+          undefined,
+          undefined,
+          reg.cwd
         )
         const list = await new Promise<string[]>((resolve, reject) =>
           sftp.readdir('/home', (err, l) => (err ? reject(err) : resolve(l.map((e) => e.filename))))
@@ -420,6 +435,138 @@ describe.runIf(ssh !== null)('SFTP through Windows OpenSSH (real ssh.exe)', () =
       http.close()
     }
   }, 60000)
+})
+
+describe('names cmd.exe would read as a command', () => {
+  it.each(['x"&calc&"', 'a|b', 'a>b', 'a^b'])('%s is refused as host, user or jump', (bad) => {
+    expect(() => systemSshArgs({ ...base, host: bad }, 'sftp')).toThrow('INVALID_ARGS')
+    expect(() => systemSshArgs({ ...base, username: bad }, 'sftp')).toThrow('INVALID_ARGS')
+    expect(() => systemSshArgs({ ...base, jump: { ...base, host: bad } }, 'sftp')).toThrow(
+      'INVALID_ARGS'
+    )
+  })
+  it('a Windows domain user is a fine name', () => {
+    expect(systemSshArgs({ ...base, username: 'CORP\\ops' }, 'sftp')).toContain('CORP\\ops')
+  })
+})
+
+describe('an ssh inside ProxyCommand', () => {
+  it('starts without askpass, whatever the command is called: a script may run ssh', () => {
+    const env = { SystemRoot: 'C:\\Windows' }
+    expect(proxyWithoutAskpass('C:/Win/ssh.exe -W %h:%p a/b', env)).toBe(
+      'C:\\Windows\\System32\\cmd.exe /d /c set "SSH_ASKPASS=NUL" & C:\\Win\\ssh.exe -W %h:%p a/b'
+    )
+    expect(proxyWithoutAskpass('C:\\tools\\hop.cmd %h %p', env)).toBe(
+      'C:\\Windows\\System32\\cmd.exe /d /c set "SSH_ASKPASS=NUL" & C:\\tools\\hop.cmd %h %p'
+    )
+  })
+  it("Fuyplex's own proxy helper asks nothing and starts as it is", () => {
+    const own = proxyHelper('C:\\app\\helpers', 'C:\\app\\Fuyplex.exe')
+    const command = `"${own.node}" "${own.script}" socks5 p 1080 %h %p`
+    expect(proxyWithoutAskpass(command, { SystemRoot: 'C:\\Windows' }, own)).toBe(command)
+    expect(proxyWithoutAskpass(`x.cmd "${own.script}"`, {}, own)).toContain('SSH_ASKPASS=NUL')
+  })
+})
+
+// A server writes the keyboard-interactive question. cmd.exe, which starts askpass.cmd,
+// would run what follows a quote and an ampersand in it.
+describe.runIf(ssh !== null)('a server cannot run commands through its question', () => {
+  let root: string
+  let helpers: string
+  let askpass: AskpassServer
+  const servers: Server[] = []
+  let ports: { jump: number; target: number }
+  const seen: string[] = []
+
+  beforeAll(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-evil-'))
+    helpers = path.join(root, 'helpers')
+    fs.cpSync('resources/helpers', helpers, { recursive: true })
+    // The shipped config, without the lines that read this user's own files.
+    const conf = path.join(helpers, 'askpass.sshconfig')
+    fs.writeFileSync(
+      conf,
+      fs.readFileSync(conf, 'utf8').replace(/^Include .*$/gm, '') +
+        '\nStrictHostKeyChecking no\nUserKnownHostsFile NUL\n'
+    )
+    askpass = new AskpassServer(helpers)
+    const start = (name: string): Promise<number> =>
+      new Promise((resolve) => {
+        const key = ed25519Pair().private
+        const srv = new Server({ hostKeys: [key] }, (c) => {
+          c.on('error', () => {})
+          c.on('authentication', (ctx) => {
+            seen.push(`${name} ${ctx.method}`)
+            if (ctx.method === 'keyboard-interactive')
+              return ctx.prompt([{ prompt: 'x" & echo hi>pwned.txt & "', echo: false }], () =>
+                ctx.accept()
+              )
+            if (ctx.method === 'password' && ctx.password === 'pw-123') return ctx.accept()
+            ctx.reject(['keyboard-interactive', 'password'])
+          })
+          c.on('ready', () =>
+            c.on('tcpip', (accept, _r, info) => {
+              const ch = accept()
+              const up = net.connect(info.destPort, info.destIP)
+              up.on('error', () => {})
+              ch.on('error', () => {})
+              up.pipe(ch).pipe(up)
+            })
+          )
+        })
+        servers.push(srv)
+        srv.listen(0, '127.0.0.1', () => resolve((srv.address() as net.AddressInfo).port))
+      })
+    ports = { jump: await start('jump'), target: await start('target') }
+  })
+  afterAll(async () => {
+    askpass.close()
+    for (const s of servers) s.close()
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  })
+
+  const run = async (more: Partial<SystemSshTarget>): Promise<void> => {
+    seen.length = 0
+    const t: SystemSshTarget = {
+      host: '127.0.0.1',
+      port: ports.target,
+      username: 'tester',
+      auth: 'password',
+      keyPath: null,
+      ...more
+    }
+    // The host key does not matter here; everything else is what SFTP uses.
+    const own = systemSshArgs(t, 'sftp').map((a) => a.replace('Checking=yes', 'Checking=no'))
+    const args = await withoutProxyAskpass(ssh!, [...ASKPASS_ARGS, ...own], helpers)
+    const reg = askpass.register(askpassVia(t, { secret: async () => 'pw-123' }))
+    // These servers have no SFTP: ssh ends after the login.
+    await openSystemSftp(ssh!, args, reg.env, reg.release, undefined, undefined, reg.cwd).catch(
+      () => {}
+    )
+    expect(fs.readdirSync(helpers)).not.toContain('pwned.txt')
+    expect(
+      seen.filter((x) => x.endsWith('keyboard-interactive') && x.startsWith('target'))
+    ).toEqual([])
+  }
+
+  it('asked directly', async () => {
+    await run({})
+    expect(seen).toContain('target password')
+  }, 20000)
+
+  it('asked by a jump host', async () => {
+    const jump = { host: '127.0.0.1', port: ports.jump, username: 'tester', auth: 'password' }
+    await run({ jump: { ...jump, keyPath: null } as SystemSshTarget })
+    expect(seen).toContain('jump password')
+    expect(seen).toContain('target password')
+  }, 20000)
+
+  it('asked by a server behind an ssh in ProxyCommand', async () => {
+    const command = `${ssh} -F NUL -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -l tester -p ${ports.jump} -W %h:%p 127.0.0.1`
+    await run({ proxy: { type: 'command', command } as SystemSshTarget['proxy'] })
+    // It got there; its question had no askpass to go to.
+    expect(seen).toContain('jump none')
+  }, 20000)
 })
 
 describe('known_hosts lines', () => {

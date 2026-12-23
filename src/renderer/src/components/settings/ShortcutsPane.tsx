@@ -35,6 +35,12 @@ interface Conflict extends Recording {
 }
 
 const GROUPS = ['Tabs', 'Panes', 'Terminal', 'Window', 'App'] as const
+/** Keys that belong to a place, not to an action: shown for reference, not editable. */
+const FIXED = [
+  { label: 'New line without running the command', keys: ['Shift', 'Enter'] },
+  { label: 'Open the link under the pointer', keys: ['Ctrl', 'Click'] },
+  { label: 'Search box: open in the other place (tab or split)', keys: ['Ctrl', 'Enter'] }
+]
 const LABELS = new Map(ACTIONS.map((a) => [a.id, a.label]))
 const DEFAULTS = defaultBindings()
 
@@ -138,6 +144,11 @@ export default function ShortcutsPane({
     q === '' ||
     def.label.toLowerCase().includes(q) ||
     chords.some((c) => chordLabel(c).toLowerCase().includes(q) || c.includes(q))
+
+  const fixed = FIXED.filter(
+    (f) =>
+      q === '' || f.label.toLowerCase().includes(q) || f.keys.join('+').toLowerCase().includes(q)
+  )
 
   return (
     <div className="shortcuts">
@@ -271,6 +282,21 @@ export default function ShortcutsPane({
           </section>
         )
       })}
+      {fixed.length > 0 && (
+        <section className="shortcut-group">
+          <h3>Fixed keys</h3>
+          {fixed.map((f) => (
+            <div key={f.label} className="shortcut-row">
+              <span className="shortcut-label">{f.label}</span>
+              <span className="shortcut-chords">
+                {f.keys.map((k) => (
+                  <kbd key={k}>{k}</kbd>
+                ))}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   )
 }

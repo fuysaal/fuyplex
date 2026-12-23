@@ -3,6 +3,7 @@ import {
   leaves,
   neighbor,
   resizePane,
+  roomiest,
   splitPane,
   type Dir,
   type Node,
@@ -30,7 +31,11 @@ export type TabsAction =
   | { type: 'activate'; id: string }
   | { type: 'activateIndex'; index: number }
   | { type: 'cycle'; delta: 1 | -1 }
+  /** Puts a tab at place `to` (0 = first); the open tab stays the open one. */
+  | { type: 'move'; id: string; to: number }
   | { type: 'split'; dir: Dir; newId: PaneId }
+  /** Splits the tab's largest pane along its longer side (aspect = width / height of the tab). */
+  | { type: 'splitAuto'; newId: PaneId; aspect: number }
   | { type: 'closePane'; paneId: PaneId }
   | { type: 'focus'; paneId: PaneId }
   | { type: 'focusDir'; side: Side }
@@ -38,6 +43,17 @@ export type TabsAction =
   | { type: 'toggleZoom' }
   /** `user` pins the title; `status` (e.g. disconnected marker) always applies; default is automatic. */
   | { type: 'rename'; id: string; title: string; by?: 'user' | 'status' }
+
+/**
+ * Order in which the tabs' contents are drawn: as opened, whatever the order in the tab bar.
+ * Moving a tab must not move its terminal in the page, which would lose focus and scroll.
+ * Returns `drawn` itself when nothing was opened or closed.
+ */
+export function drawOrder(drawn: readonly string[], ids: readonly string[]): readonly string[] {
+  const kept = drawn.filter((id) => ids.includes(id))
+  const added = ids.filter((id) => !drawn.includes(id))
+  return kept.length === drawn.length && added.length === 0 ? drawn : [...kept, ...added]
+}
 
 function removeTab(s: TabsState, id: string): TabsState {
   const idx = s.tabs.findIndex((t) => t.id === id)
@@ -80,6 +96,14 @@ export function tabsReducer(s: TabsState, a: TabsAction): TabsState {
       const n = s.tabs.length
       return { ...s, active: s.tabs[((((cur < 0 ? 0 : cur) + a.delta) % n) + n) % n].id }
     }
+    case 'move': {
+      const from = s.tabs.findIndex((t) => t.id === a.id)
+      const to = Math.max(0, Math.min(a.to, s.tabs.length - 1))
+      if (from < 0 || from === to) return s
+      const tabs = s.tabs.filter((t) => t.id !== a.id)
+      tabs.splice(to, 0, s.tabs[from])
+      return { ...s, tabs }
+    }
     case 'split':
       return updateActive(s, (t) => ({
         ...t,
@@ -87,6 +111,16 @@ export function tabsReducer(s: TabsState, a: TabsAction): TabsState {
         focused: a.newId,
         zoomed: null
       }))
+    case 'splitAuto':
+      return updateActive(s, (t) => {
+        const at = roomiest(t.root, a.aspect)
+        return {
+          ...t,
+          root: splitPane(t.root, at.id, at.dir, a.newId),
+          focused: a.newId,
+          zoomed: null
+        }
+      })
     case 'closePane': {
       const tab = s.tabs.find((t) => leaves(t.root).includes(a.paneId))
       if (!tab) return s

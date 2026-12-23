@@ -1,7 +1,8 @@
 import { chordLabel } from '../keys/chordLabel'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MAX_GROUP_NAME, type Host } from '../../../shared/types'
-import type { OpenWhere } from '../useWorkspace'
+import { openWhere, type HostOpenIn, type OpenWhere } from '../openWhere'
+import { placeMenu } from '../menuPlace'
 import { canOpen, groupHosts } from './hostGroups'
 import {
   ChevronIcon,
@@ -19,6 +20,8 @@ import {
 interface Props {
   hosts: Host[]
   groups: string[]
+  /** Where Enter, double-click and the play button open a host; Ctrl does the other. */
+  openIn: HostOpenIn
   onOpen(h: Host, where: OpenWhere): void
   onNew(): void
   onEdit(h: Host): void
@@ -26,9 +29,12 @@ interface Props {
   onAddGroup(name: string): void
   onRenameGroup(from: string, to: string): void
   onRemoveGroup(name: string): void
+  /** Opens every SSH host of a group: a tab each, or side by side. */
+  onOpenGroup(name: string, hosts: Host[], where: 'tabs' | 'panes'): void
   /** null = ungrouped */
   onMoveHost(h: Host, group: string | null): void
-  onOpenSftp(h: Host): void
+  /** null while SFTP is switched off. */
+  onOpenSftp: ((h: Host) => void) | null
   /** Opens Settings > Import / Export (shown when there are no hosts). */
   onImport?(): void
 }
@@ -187,6 +193,20 @@ export default function HostSidebar(props: Props): React.JSX.Element {
       return n
     })
 
+  // Before paint: a menu opened near the bottom or the right edge stays inside the window.
+  const menuRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = menuRef.current
+    if (!el || !menu) return
+    const p = placeMenu(
+      menu,
+      { w: el.offsetWidth, h: el.offsetHeight },
+      { w: window.innerWidth, h: window.innerHeight }
+    )
+    el.style.left = `${p.left}px`
+    el.style.top = `${p.top}px`
+  }, [menu])
+
   const open = (h: Host, where: OpenWhere): void => {
     if (canOpen(h)) onOpen(h, where)
   }
@@ -194,7 +214,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
   const onItemKey = (e: React.KeyboardEvent<HTMLDivElement>, h: Host): void => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      open(h, e.ctrlKey ? 'splitRight' : 'tab')
+      open(h, openWhere(e.ctrlKey, props.openIn))
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const list = e.currentTarget.closest('.sidebar')
@@ -228,6 +248,10 @@ export default function HostSidebar(props: Props): React.JSX.Element {
   const sections = groupHosts(hosts, groups)
   // While dragging, Ungrouped is always a target, even when empty.
   if (dragging && !sections.some(([g]) => g === null)) sections.push([null, []])
+
+  // Remote Desktop hosts open in a window of their own, so "all" means the terminals.
+  const groupSsh = (name: string): Host[] =>
+    hosts.filter((h) => h.group === name && h.protocol === 'ssh')
 
   const menuItem = (label: string, run: () => void): React.JSX.Element => (
     <button
@@ -329,7 +353,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
                 setQuery('')
               } else if (e.key === 'Enter' && firstMatch) {
                 e.preventDefault()
-                open(firstMatch, e.ctrlKey ? 'splitRight' : 'tab')
+                open(firstMatch, openWhere(e.ctrlKey, props.openIn))
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()
                 e.currentTarget
@@ -448,7 +472,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
                       setDragging(false)
                       setDropKey(null)
                     }}
-                    onDoubleClick={() => open(h, 'tab')}
+                    onDoubleClick={(e) => open(h, openWhere(e.ctrlKey, props.openIn))}
                     onKeyDown={(e) => onItemKey(e, h)}
                     onContextMenu={(e) => {
                       e.preventDefault()
@@ -468,13 +492,13 @@ export default function HostSidebar(props: Props): React.JSX.Element {
                       </kbd>
                     )}
                     <span className="host-actions" onDoubleClick={(e) => e.stopPropagation()}>
-                      {h.protocol === 'ssh' && (
+                      {h.protocol === 'ssh' && props.onOpenSftp && (
                         <button
                           className="row-action"
                           aria-label={`Open SFTP for ${h.name}`}
                           title="SFTP"
                           tabIndex={-1}
-                          onClick={() => props.onOpenSftp(h)}
+                          onClick={() => props.onOpenSftp?.(h)}
                         >
                           <FolderIcon size={13} />
                         </button>
@@ -484,7 +508,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
                         aria-label={`Connect to ${h.name}`}
                         title="Connect (double-click)"
                         tabIndex={-1}
-                        onClick={() => open(h, 'tab')}
+                        onClick={(e) => open(h, openWhere(e.ctrlKey, props.openIn))}
                       >
                         <PlayIcon size={12} />
                       </button>
@@ -510,6 +534,7 @@ export default function HostSidebar(props: Props): React.JSX.Element {
       </div>
       {menu && (
         <div
+          ref={menuRef}
           className="context-menu"
           role="menu"
           style={{ left: menu.x, top: menu.y }}
@@ -520,12 +545,15 @@ export default function HostSidebar(props: Props): React.JSX.Element {
               {menuItem('Edit', () => onEdit(menu.host))}
               {menuItem('Delete', () => onDelete(menu.host))}
               {menu.host.protocol === 'ssh' &&
+                menuItem('Open in this tab', () => onOpen(menu.host, 'split'))}
+              {menu.host.protocol === 'ssh' &&
                 menuItem('Open to the right', () => onOpen(menu.host, 'splitRight'))}
               {menu.host.protocol === 'ssh' &&
-                menuItem('Open SFTP', () => props.onOpenSftp(menu.host))}
+                props.onOpenSftp &&
+                menuItem('Open SFTP', () => props.onOpenSftp?.(menu.host))}
               {menu.host.protocol === 'rdp' &&
                 menuItem('Open Remote Desktop', () => onOpen(menu.host, 'tab'))}
-              <div className="menu-label">Move to</div>
+              {groups.length > 0 && <div className="menu-label">Move to</div>}
               {groups
                 .filter((g) => g !== menu.host.group)
                 .map((g) => (
@@ -554,6 +582,16 @@ export default function HostSidebar(props: Props): React.JSX.Element {
             </>
           ) : (
             <>
+              {groupSsh(menu.group).length > 0 && (
+                <>
+                  {menuItem(`Open all in tabs (${groupSsh(menu.group).length})`, () =>
+                    props.onOpenGroup(menu.group, groupSsh(menu.group), 'tabs')
+                  )}
+                  {menuItem('Open all side by side', () =>
+                    props.onOpenGroup(menu.group, groupSsh(menu.group), 'panes')
+                  )}
+                </>
+              )}
               {menuItem('Rename group', () => setRenaming(menu.group))}
               {menuItem('Delete group', () => props.onRemoveGroup(menu.group))}
             </>

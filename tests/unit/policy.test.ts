@@ -5,7 +5,10 @@ import {
   POLICY_NAMES,
   applyPolicy,
   parseRegQuery,
+  policy,
   policyFrom,
+  preloadPolicy,
+  readPolicy,
   policySummary,
   setPolicyForTest
 } from '../../src/main/policy'
@@ -72,4 +75,19 @@ test('agent forwarding and the update check can be turned off for everyone', () 
   const p = policyFrom({ DisableAgentForwarding: 1, DisableUpdateCheck: true })
   expect(p).toEqual({ disableAgentForwarding: true, disableUpdateCheck: true })
   expect(policySummary(p)).toMatchObject({ disableAgentForwarding: true, disableUpdateCheck: true })
+})
+
+test('the read at start gives the same policy as the blocking read, once', async () => {
+  const first = preloadPolicy()
+  expect(preloadPolicy()).toBe(first)
+  await first
+  expect(policy()).toEqual(readPolicy())
+})
+
+test('a policy that is already known is not replaced by the read at start', async () => {
+  const known = { disableAI: true }
+  const read = preloadPolicy()
+  setPolicyForTest(known)
+  await read
+  expect(policy()).toBe(known)
 })

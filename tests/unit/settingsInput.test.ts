@@ -91,3 +91,18 @@ describe('switches added in 0.5', () => {
     expect(parseSettingsInput({ ...ok, listenerEnabled: true }).listenerEnabled).toBe(true)
   })
 })
+
+describe('feature switches added in 0.9.7', () => {
+  it.each([
+    'containersEnabled',
+    'tunnelsEnabled',
+    'passwordManagersEnabled',
+    'sftpEnabled',
+    'snippetsEnabled'
+  ])('%s stays on for existing users, can be turned off, and refuses a non-boolean', (k) => {
+    const get = (v: unknown): unknown => (v as Record<string, unknown>)[k]
+    expect(get(parseSettingsInput(ok))).toBe(true)
+    expect(get(parseSettingsInput({ ...ok, [k]: false }))).toBe(false)
+    expect(() => parseSettingsInput({ ...ok, [k]: 'no' })).toThrow('INVALID_ARGS')
+  })
+})

@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import { ComboBox } from '../../src/renderer/src/components/ComboBox'
-import { comboChoices } from '../../src/renderer/src/components/comboChoices'
+import { comboChoices, comboPlace } from '../../src/renderer/src/components/comboChoices'
 
 afterEach(cleanup)
 
@@ -22,6 +22,19 @@ test('typing filters by value or label, ignoring case', () => {
   expect(comboChoices(SHELLS, 'ubu', true).map((o) => o.value)).toEqual(['wsl'])
   expect(comboChoices(SHELLS, 'CMD', true).map((o) => o.value)).toEqual(['cmd'])
   expect(comboChoices(SHELLS, '', true)).toHaveLength(3)
+})
+
+test('the list opens below its box when there is room', () => {
+  expect(comboPlace({ top: 100, bottom: 130 }, 700)).toEqual({ top: 132, maxHeight: 260 })
+})
+
+test('at the bottom of the window it opens above the box', () => {
+  expect(comboPlace({ top: 644, bottom: 675 }, 700)).toEqual({ bottom: 58, maxHeight: 260 })
+})
+
+test('in a small window it shrinks to the larger side', () => {
+  expect(comboPlace({ top: 100, bottom: 130 }, 200)).toEqual({ bottom: 102, maxHeight: 90 })
+  expect(comboPlace({ top: 60, bottom: 90 }, 200)).toEqual({ top: 92, maxHeight: 100 })
 })
 
 function Harness(): React.JSX.Element {

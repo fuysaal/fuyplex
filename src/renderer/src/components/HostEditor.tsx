@@ -28,10 +28,13 @@ import {
   isComPort,
   HOST_TAGS,
   HOST_TAG_LABEL,
+  isElevation,
   isHostTag,
+  type Elevation,
   type HostTag,
   type ProxySpec
 } from '../../../shared/types'
+import type { FeatureSettings } from '../../../shared/featureSwitches'
 import { ComboBox } from './ComboBox'
 
 interface Props {
@@ -43,6 +46,8 @@ interface Props {
   hosts: Host[]
   /** App shortcuts, so a host shortcut can be warned about when it clashes. */
   bindings: Record<string, Action>
+  /** What a switched-off feature set up for this host stays saved; only its fields go. */
+  features: FeatureSettings
   active: boolean
   onSaved(): void
   onCancel(): void
@@ -105,6 +110,7 @@ export default function HostEditor({
   groups,
   hosts,
   bindings,
+  features,
   active,
   onSaved,
   onCancel
@@ -150,6 +156,9 @@ export default function HostEditor({
   const [keyPath, setKeyPath] = useState(host?.keyPath ?? '')
   const [secret, setSecret] = useState('')
   const [clearSecret, setClearSecret] = useState(false)
+  const [elevate, setElevate] = useState<Elevation | null>(host?.elevate ?? null)
+  const [rootSecret, setRootSecret] = useState('')
+  const [clearRoot, setClearRoot] = useState(false)
   const [vault, setVault] = useState<VaultDraft>(() => refToDraft(host?.vault))
   /** New host: the list of a password manager's entries instead of this form. */
   const [fromVault, setFromVault] = useState(false)
@@ -163,6 +172,9 @@ export default function HostEditor({
   // SSH and Remote Desktop can take the password from a password manager.
   const canUseVault = hasSecretField && (protocol === 'ssh' || protocol === 'rdp')
   const usesVault = canUseVault && vault.kind !== ''
+  // The built-in client types the password; Windows OpenSSH has no way to.
+  const canElevate = protocol === 'ssh' && !systemSsh && auth !== 'kerberos'
+  const savedRoot = host?.hasRootSecret === true && host.elevate === elevate
 
   /** Keeps port and auth valid for the new protocol; a custom port is kept. */
   const changeProtocol = (next: Protocol): void => {
@@ -188,6 +200,7 @@ export default function HostEditor({
 
   const cancel = (): void => {
     setSecret('')
+    setRootSecret('')
     onCancel()
   }
 
@@ -268,13 +281,23 @@ export default function HostEditor({
       systemSsh: protocol === 'ssh' && systemSsh,
       serial: protocol === 'serial' ? serial : null,
       tag,
-      vault: usesVault ? draftToRef(vault) : null
+      vault: usesVault ? draftToRef(vault) : null,
+      elevate: canElevate ? elevate : null,
+      rootSecret:
+        !canElevate || !elevate
+          ? null
+          : clearRoot && savedRoot
+            ? null
+            : rootSecret !== ''
+              ? rootSecret
+              : undefined
     }
     setBusy(true)
     window.fuyplex.saveHost(input).then(
       () => {
         setBusy(false)
         setSecret('')
+        setRootSecret('')
         onSaved()
       },
       (err: unknown) => {
@@ -304,7 +327,7 @@ export default function HostEditor({
     >
       <form onSubmit={submit}>
         <h2 className="dialog-title">{host ? 'Edit host' : 'New host'}</h2>
-        {!host && (
+        {!host && features.passwordManagersEnabled && (
           <button type="button" className="from-vault" onClick={() => setFromVault(true)}>
             Add from KeePassXC, Bitwarden or 1Password…
           </button>
@@ -531,7 +554,7 @@ export default function HostEditor({
             </span>
           </label>
         )}
-        {canUseVault && (
+        {canUseVault && (features.passwordManagersEnabled || usesVault) && (
           <VaultSource draft={vault} onChange={setVault} onFill={fill} secretLabel={secretLabel} />
         )}
         {hasSecretField && !usesVault && noSavedPasswords && (
@@ -560,6 +583,51 @@ export default function HostEditor({
                   onChange={(e) => setClearSecret(e.target.checked)}
                 />
                 Remove saved password
+              </label>
+            )}
+          </>
+        )}
+        {canElevate && (
+          <>
+            <label>
+              After login
+              <select
+                className="field"
+                value={elevate ?? ''}
+                onChange={(e) => setElevate(isElevation(e.target.value) ? e.target.value : null)}
+              >
+                <option value="">Stay as this user</option>
+                <option value="su">Become root with su</option>
+                <option value="sudo">Become root with sudo</option>
+              </select>
+            </label>
+            {elevate && !noSavedPasswords && (
+              <label>
+                {elevate === 'su' ? 'Root password' : 'sudo password'}
+                <input
+                  className="field"
+                  type="password"
+                  autoComplete="new-password"
+                  value={rootSecret}
+                  placeholder={
+                    savedRoot
+                      ? 'Type to change'
+                      : elevate === 'sudo' && auth === 'password'
+                        ? 'Empty: the login password'
+                        : 'Empty: asked in the terminal'
+                  }
+                  onChange={(e) => setRootSecret(e.target.value)}
+                />
+              </label>
+            )}
+            {elevate && !noSavedPasswords && savedRoot && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={clearRoot}
+                  onChange={(e) => setClearRoot(e.target.checked)}
+                />
+                Remove saved {elevate === 'su' ? 'root' : 'sudo'} password
               </label>
             )}
           </>
@@ -607,7 +675,7 @@ export default function HostEditor({
             </label>
             <p className="hint editor-hint">
               Graphical programs on the server show on this PC. Needs an X server such as VcXsrv
-              with access control off (Settings &gt; Features).
+              with access control off (Settings &gt; Connections).
             </p>
             <label className="check">
               <input
@@ -634,7 +702,7 @@ export default function HostEditor({
             ) : (
               <p className="hint editor-hint">
                 Lets <code>git</code> and <code>ssh</code> on the server use the keys in your SSH
-                agent (Windows OpenSSH agent or Pageant, Settings &gt; Features).
+                agent (Windows OpenSSH agent or Pageant, Settings &gt; Connections).
               </p>
             )}
             <label className="check">
@@ -678,8 +746,15 @@ export default function HostEditor({
           </>
         )}
         {protocol === 'ssh' && (
-          <details className="editor-advanced" open={jumpHostId !== '' || forwards.length > 0}>
-            <summary>Jump host, proxy and port forwarding</summary>
+          <details
+            className="editor-advanced"
+            open={jumpHostId !== '' || (features.tunnelsEnabled && forwards.length > 0)}
+          >
+            <summary>
+              {features.tunnelsEnabled
+                ? 'Jump host, proxy and port forwarding'
+                : 'Jump host and proxy'}
+            </summary>
             <label>
               Jump host (connect through)
               <select
@@ -748,80 +823,82 @@ export default function HostEditor({
                 />
               </label>
             )}
-            <div className="forward-list" aria-label="Port forwards">
-              {forwards.map((f, i) => {
-                const set = (patch: Partial<typeof f>): void =>
-                  setForwards((l) => l.map((x, j) => (j === i ? { ...x, ...patch } : x)))
-                return (
-                  <div className="forward-row" key={i}>
-                    <select
-                      className="field"
-                      aria-label="Forward type"
-                      value={f.type}
-                      onChange={(e) => set({ type: e.target.value as Forward['type'] })}
-                    >
-                      <option value="L">Local (-L)</option>
-                      <option value="R">Remote (-R)</option>
-                      <option value="D">SOCKS (-D)</option>
-                    </select>
-                    <input
-                      className="field"
-                      aria-label={f.type === 'R' ? 'Server port' : 'Local port'}
-                      placeholder={f.type === 'R' ? 'server port' : 'local port'}
-                      value={f.bindPort}
-                      onChange={(e) => set({ bindPort: e.target.value })}
-                    />
-                    {f.type !== 'D' && (
-                      <>
-                        <span className="forward-arrow">→</span>
-                        <input
-                          className="field"
-                          aria-label="Target host"
-                          placeholder={
-                            f.type === 'L' ? 'host (from server)' : 'host (from this PC)'
-                          }
-                          spellCheck={false}
-                          value={f.host}
-                          onChange={(e) => set({ host: e.target.value })}
-                        />
-                        <input
-                          className="field"
-                          aria-label="Target port"
-                          placeholder="port"
-                          value={f.port}
-                          onChange={(e) => set({ port: e.target.value })}
-                        />
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      aria-label="Remove forward"
-                      onClick={() => setForwards((l) => l.filter((_, j) => j !== i))}
-                    >
-                      ×
-                    </button>
-                  </div>
-                )
-              })}
-              {forwards.length < MAX_FORWARDS && (
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() =>
-                    setForwards((l) => [
-                      ...l,
-                      { type: 'L', bindPort: '', host: '127.0.0.1', port: '' }
-                    ])
-                  }
-                >
-                  + Add forward
-                </button>
-              )}
-              <p className="hint">
-                Forwards open while a terminal to this host is connected and listen on 127.0.0.1
-                only.
-              </p>
-            </div>
+            {features.tunnelsEnabled && (
+              <div className="forward-list" aria-label="Port forwards">
+                {forwards.map((f, i) => {
+                  const set = (patch: Partial<typeof f>): void =>
+                    setForwards((l) => l.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+                  return (
+                    <div className="forward-row" key={i}>
+                      <select
+                        className="field"
+                        aria-label="Forward type"
+                        value={f.type}
+                        onChange={(e) => set({ type: e.target.value as Forward['type'] })}
+                      >
+                        <option value="L">Local (-L)</option>
+                        <option value="R">Remote (-R)</option>
+                        <option value="D">SOCKS (-D)</option>
+                      </select>
+                      <input
+                        className="field"
+                        aria-label={f.type === 'R' ? 'Server port' : 'Local port'}
+                        placeholder={f.type === 'R' ? 'server port' : 'local port'}
+                        value={f.bindPort}
+                        onChange={(e) => set({ bindPort: e.target.value })}
+                      />
+                      {f.type !== 'D' && (
+                        <>
+                          <span className="forward-arrow">→</span>
+                          <input
+                            className="field"
+                            aria-label="Target host"
+                            placeholder={
+                              f.type === 'L' ? 'host (from server)' : 'host (from this PC)'
+                            }
+                            spellCheck={false}
+                            value={f.host}
+                            onChange={(e) => set({ host: e.target.value })}
+                          />
+                          <input
+                            className="field"
+                            aria-label="Target port"
+                            placeholder="port"
+                            value={f.port}
+                            onChange={(e) => set({ port: e.target.value })}
+                          />
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Remove forward"
+                        onClick={() => setForwards((l) => l.filter((_, j) => j !== i))}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                })}
+                {forwards.length < MAX_FORWARDS && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() =>
+                      setForwards((l) => [
+                        ...l,
+                        { type: 'L', bindPort: '', host: '127.0.0.1', port: '' }
+                      ])
+                    }
+                  >
+                    + Add forward
+                  </button>
+                )}
+                <p className="hint">
+                  Forwards open while a terminal to this host is connected and listen on 127.0.0.1
+                  only.
+                </p>
+              </div>
+            )}
           </details>
         )}
         {error && (

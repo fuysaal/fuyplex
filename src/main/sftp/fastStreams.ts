@@ -23,12 +23,17 @@ const openFile = (sftp: Sftp, p: string, flags: OpenMode, mode?: number): Promis
 const closeFile = (sftp: Sftp, h: Buffer): Promise<void> =>
   new Promise((resolve) => sftp.close(h, () => resolve()))
 
-/** Reads a remote file in order with several reads in flight. */
-export function parallelReadStream(sftp: Sftp, p: string, depth = DEPTH): Readable {
+/** Reads a remote file in order, from `start`, with several reads in flight. */
+export function parallelReadStream(
+  sftp: Sftp,
+  p: string,
+  opts: { start?: number } = {},
+  depth = DEPTH
+): Readable {
   let handle: Buffer | null = null
   let size = 0
-  let next = 0 // next offset to request
-  let emit = 0 // next offset to push in order
+  let next = opts.start ?? 0 // next offset to request
+  let emit = next // next offset to push in order
   let inFlight = 0
   let ended = false
   let failed = false
@@ -115,22 +120,25 @@ export function parallelReadStream(sftp: Sftp, p: string, depth = DEPTH): Readab
     )
     .then(() => {
       if (stream.destroyed) return
-      if (size === 0) flush()
+      if (next >= size) flush()
       else pump()
     })
     .catch((err: Error) => fail(err))
   return stream
 }
 
-/** Writes a remote file with several writes in flight; `flags` 'w' or 'wx'. */
+/**
+ * Writes a remote file with several writes in flight. `flags` 'r+' continues an
+ * existing file at `start`.
+ */
 export function parallelWriteStream(
   sftp: Sftp,
   p: string,
-  opts: { flags: 'w' | 'wx'; mode?: number },
+  opts: { flags: 'w' | 'wx' | 'r+'; mode?: number; start?: number },
   depth = DEPTH
 ): Writable {
   let handle: Promise<Buffer> | null = null
-  let pos = 0
+  let pos = opts.start ?? 0
   let inFlight = 0
   let error: Error | null = null
   const waiters: Array<() => void> = []
