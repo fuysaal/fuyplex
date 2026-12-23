@@ -30,7 +30,7 @@
     "dist:mac": "npm run build && electron-builder --mac",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "postinstall": "node scripts/pty-perms.cjs"
+    "postinstall": "node scripts/pty-perms.cjs && node scripts/ssh2-packet-limit.cjs"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.1",
