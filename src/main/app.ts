@@ -23,6 +23,7 @@ import { cleanupRdpCredentials } from './sessions/rdp'
 import { bindSessionLifecycle } from './sessions/lifecycle'
 import { HostStore, createSafeStorageCipher } from './store/hosts'
 import { SessionManager } from './sessions/manager'
+import { running } from './sessions/pty'
 import { KnownHosts } from './store/knownHosts'
 import { PromptBroker } from './prompts'
 import { SftpManager } from './sftp/ipc'
@@ -288,6 +289,14 @@ if (!app.requestSingleInstanceLock()) {
     e.preventDefault()
     rdpCleaned = true
     void cleanupRdpCredentials(deps).finally(() => app.quit())
+  })
+  // The windows are closed and the terminals told to end; leave once they have (see `running`).
+  let waited = false
+  app.on('will-quit', (e) => {
+    if (waited || running.count === 0) return
+    e.preventDefault()
+    waited = true
+    void running.ended(3000).then(() => app.quit())
   })
   app.on('window-all-closed', () => app.quit())
 }

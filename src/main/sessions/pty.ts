@@ -43,7 +43,66 @@ export function fileExists(p: string): boolean {
  */
 export function loadNodePty(): typeof NodePty {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  return require('node-pty') as typeof NodePty
+  const lib = require('node-pty') as typeof NodePty
+  return IS_WIN ? { ...lib, spawn: (...a) => running.add(endOnce(lib.spawn(...a))) } : lib
+}
+
+/** The terminals whose program has not ended yet. */
+export class RunningPtys {
+  private readonly live = new Set<unknown>()
+  private waiting: (() => void)[] = []
+
+  get count(): number {
+    return this.live.size
+  }
+
+  add<T extends Pick<NodePty.IPty, 'onExit'>>(pty: T): T {
+    this.live.add(pty)
+    pty.onExit(() => {
+      this.live.delete(pty)
+      if (this.live.size > 0) return
+      for (const done of this.waiting.splice(0)) done()
+    })
+    return pty
+  }
+
+  /** Resolves when every program has ended, at the latest after `limitMs`. */
+  ended(limitMs: number): Promise<void> {
+    if (this.live.size === 0) return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, limitMs)
+      this.waiting.push(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+}
+
+/**
+ * Windows: node-pty reports the end of a program from its own thread. A report that arrives
+ * while the app shuts down crashes it, so quitting waits for `running.ended()` first.
+ */
+export const running = new RunningPtys()
+
+/**
+ * Windows: node-pty frees the console on every kill(), also when it was already freed. A second
+ * kill (quitting ends the sessions, then the closed window ends them again) or a resize after
+ * it corrupts memory and Fuyplex crashes before its settings and keys are on disk.
+ */
+export function endOnce<T extends Pick<NodePty.IPty, 'kill' | 'resize'>>(pty: T): T {
+  let ended = false
+  const kill = pty.kill.bind(pty)
+  const resize = pty.resize.bind(pty)
+  pty.kill = (signal) => {
+    if (ended) return
+    ended = true
+    kill(signal)
+  }
+  pty.resize = (...size) => {
+    if (!ended) resize(...size)
+  }
+  return pty
 }
 
 /** True when `exe` is on PATH; extensionless names are tried with each PATHEXT extension. */

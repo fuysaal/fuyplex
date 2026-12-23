@@ -2,9 +2,11 @@ import { describe, expect, test, vi } from 'vitest'
 import {
   createPtySession,
   detectShells,
+  endOnce,
   isImportableShell,
   isShellResolvable,
   remembered,
+  RunningPtys,
   withAnswers,
   resolveShell,
   which,
@@ -483,5 +485,71 @@ describe('a shell named by an imported file', () => {
   test('any other program is not, even one that exists', () => {
     expect(isImportableShell(process.execPath, null, shells)).toBe(false)
     expect(isImportableShell('\\\\evil\\s\\x.exe', 'pwsh', shells)).toBe(false)
+  })
+})
+
+describe('endOnce', () => {
+  test('a console is freed once, and never resized after that', () => {
+    const kill = vi.fn()
+    const resize = vi.fn()
+    const pty = endOnce({ kill, resize })
+    pty.resize(90, 30)
+    pty.kill()
+    pty.kill()
+    pty.resize(100, 40)
+    expect(kill).toHaveBeenCalledTimes(1)
+    expect(resize.mock.calls).toEqual([[90, 30]])
+  })
+
+  // Without the guard this ends the whole test process (heap corruption, 0xc0000374).
+  test.runIf(process.platform === 'win32')(
+    'a real PowerShell survives being closed twice in a row',
+    async () => {
+      const s = createPtySession({ shell: 'powershell.exe', cols: 80, rows: 24 })
+      const exited = new Promise<void>((r) => s.onExit(() => r()))
+      await new Promise<void>((r) => s.onData(() => r()))
+      await new Promise((r) => setTimeout(r, 1000))
+      s.close()
+      s.close()
+      s.resize(100, 40)
+      await exited
+    },
+    30000
+  )
+})
+
+describe('RunningPtys', () => {
+  const fake = (): { onExit: (f: () => void) => { dispose(): void }; exit: () => void } => {
+    let tell = (): void => {}
+    return {
+      onExit: (f) => {
+        tell = f
+        return { dispose: () => {} }
+      },
+      exit: () => tell()
+    }
+  }
+
+  test('waits for the last program, not the first', async () => {
+    const r = new RunningPtys()
+    const [a, b] = [fake(), fake()]
+    r.add(a as never)
+    r.add(b as never)
+    let done = false
+    const ended = r.ended(60000).then(() => (done = true))
+    a.exit()
+    await new Promise((f) => setTimeout(f, 20))
+    expect([done, r.count]).toEqual([false, 1])
+    b.exit()
+    await ended
+    expect(r.count).toBe(0)
+  })
+
+  test('nothing running: no wait; a program that never ends: only up to the limit', async () => {
+    const r = new RunningPtys()
+    await r.ended(60000)
+    r.add(fake() as never)
+    await r.ended(20)
+    expect(r.count).toBe(1)
   })
 })
