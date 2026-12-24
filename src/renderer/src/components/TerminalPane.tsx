@@ -27,6 +27,7 @@ import { attachCommandMarks } from '../commandMarks'
 import { attachFileLinks } from '../fileLinks'
 import { loadEmoji } from '../emoji'
 import { historyText, restoredText } from '../layout/restoredText'
+import { reopens, type Inside } from '../remoteCommand'
 import { extraState, movedTerminals, type MovedTerminal } from '../layout/movedTab'
 import { riskyPaste } from '../pasteRisk'
 import {
@@ -89,6 +90,8 @@ export interface PaneHandle {
   release(): void
   /** Current terminal size in cells. */
   size(): { cols: number; rows: number }
+  /** The shell elsewhere that was opened by a command typed here (`docker exec`, `ssh`). */
+  inside(): Inside | null
   /** Folder the shell last reported (no lookup), else null. */
   knownCwd(): string | null
   /** Lines (buffer row, column of the match, text) containing `q`, case-insensitive. */
@@ -281,6 +284,10 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     // For `ssh <saved host>`: whose prompt this is and what was typed at it.
     const home = new HomePrompt()
     let typedLine: string | null = ''
+    // The command that opened a shell somewhere else from this one, while it runs.
+    let inside: Inside | null = null
+    /** For a split of such a terminal: the command to type at the first prompt. */
+    let again: string | null = null
     // For the next start: text of the last run, and whether anything was run since. An
     // unused terminal keeps the old text as it was, so prompts do not pile up.
     let old = restoredText.get(id)
@@ -293,6 +300,18 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     /** Keys were typed before the prompt came: they are on its line too. */
     let ahead = false
     let lastKeyAt = 0
+    /** The shell of this terminal may be back at its prompt. */
+    const atHome = (): void => {
+      if (!home.at) return
+      inside = null
+      const command = again
+      again = null
+      // Keys typed meanwhile are on that line: leave it to the user.
+      if (command === null || ahead || !sessionId) return
+      sentFor(command + '\r')
+      inside = { command, cwd }
+      window.fuyplex.write(sessionId, command + '\r')
+    }
     /** The text at the prompt has several lines. */
     let manyLines = false
     /** Keeps track of text that did not come from this pane's keyboard (snippet, broadcast). */
@@ -356,6 +375,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
           integrated = true
           home.folder('windows')
           prompt()
+          atHome()
         } else if (m) signal({ kind: 'progress', state: m.state, value: m.value })
         return true
       }),
@@ -367,6 +387,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
           home.folder(osc7Host(data))
           if (sessionId) terminalFolder.report(sessionId, osc7Host(data), p)
           prompt()
+          atHome()
         }
         return true
       }),
@@ -539,6 +560,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
               typedLine,
               ahead,
               manyLines,
+              inside,
               runningFor: cmdStart === null ? null : performance.now() - cmdStart,
               logged: entry ? { command: entry.command, cwd: entry.cwd, start: entry.start } : null
             })
@@ -555,6 +577,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         liveSession.current = null
       },
       size: () => ({ cols: t.cols, rows: t.rows }),
+      inside: () => inside,
       knownCwd: () => cwd,
       findLines: (q, max) => {
         const b = t.buffer.active
@@ -609,21 +632,16 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     }
     const dataSub = t.onData((d) => {
       const typed = pasting || performance.now() < userInputUntil
-      if (
-        d === '\r' &&
-        typed &&
-        !pasting &&
-        !softLine &&
-        sessionId &&
-        !latest.current.broadcasting
-      ) {
+      if (d === '\r' && typed && !pasting && !softLine && sessionId) {
         const command = localCommand()
-        if (command && latest.current.onCommand?.(command)) {
+        if (command && !latest.current.broadcasting && latest.current.onCommand?.(command)) {
           window.fuyplex.write(sessionId, '\x03') // drops the line; the prompt comes back
           home.leave()
           ahead = false
           return
         }
+        const opens = command === null ? null : reopens(command)
+        if (opens !== null) inside = { command: opens, cwd }
       }
       if (typed) {
         if (softLine || (d !== '\r' && /[\r\n]/.test(d))) manyLines = true
@@ -821,6 +839,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         typedLine = m.typedLine
         ahead = m.ahead
         manyLines = m.manyLines
+        inside = m.inside
         cmdStart = m.runningFor === null ? null : performance.now() - m.runningFor
         if (m.logged)
           logged = commandLog.start({
@@ -890,6 +909,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
               window.fuyplex.write(sid, d)
             }
             if (run) send(run.replace(/\r?\n/g, '\r') + '\r')
+            if (latest.current.spec.kind === 'local') again = latest.current.spec.again ?? null
             const typed = 'typed' in latest.current.spec ? latest.current.spec.typed : undefined
             if (typed) send(typed.replace(/[\r\n]/g, ' '))
           }

@@ -1,5 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import type { HomeState } from '../sshCommand'
+import type { Inside } from '../remoteCommand'
 import type { PaneSpec } from '../useWorkspace'
 import type { PaneId } from './splitTree'
 import type { Tab } from './tabs'
@@ -24,6 +25,8 @@ export type MovedTerminal = {
   typedLine: string | null
   ahead: boolean
   manyLines: boolean
+  /** The shell elsewhere it is in, opened by a typed command. */
+  inside: Inside | null
   /** How long the current command has been running (ms), or null at the prompt. */
   runningFor: number | null
   /** That command in the timeline. */

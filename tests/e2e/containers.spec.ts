@@ -123,6 +123,35 @@ test('a split stays in the container, in the folder of the shell', async () => {
   await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/3\.\d+[\s\S]*here-44/)
 })
 
+test('a typed docker exec: a split opens the same container, and a local shell after exit', async () => {
+  const panes = page.locator('.tab-pane.active .xterm')
+  await page.keyboard.press('ControlOrMeta+T')
+  await expect(panes).toHaveCount(1)
+  await page.waitForTimeout(4000)
+  await page.keyboard.type(`docker exec -it ${NAME} sh`)
+  await page.keyboard.press('Enter')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+  await expect(panes).toHaveCount(2, { timeout: 15000 })
+  await expect.poll(lastTerminal, { timeout: 30000 }).toMatch(/\/ #\s*$/)
+  await page.keyboard.type('cat /etc/alpine-release && echo typed-$((40+5))\r')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/3\.\d+[\s\S]*typed-45/)
+
+  // A split of the split goes there too.
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown')
+  await expect(panes).toHaveCount(3, { timeout: 15000 })
+  await expect.poll(lastTerminal, { timeout: 30000 }).toMatch(/\/ #\s*$/)
+  await page.screenshot({ path: 'test-results/typed-split.png' })
+
+  // Back at the local prompt: an ordinary split.
+  await page.keyboard.type('exit\r')
+  await page.waitForTimeout(3000)
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+  await expect(panes).toHaveCount(4, { timeout: 15000 })
+  await page.waitForTimeout(5000)
+  expect(await lastTerminal()).not.toContain('docker exec')
+})
+
 test('Ctrl+K: a container by name, /docker and /help', async () => {
   const p = page.getByRole('dialog', { name: 'Quick connect' })
   const options = p.getByRole('option')

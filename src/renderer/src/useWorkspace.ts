@@ -39,6 +39,8 @@ export type PaneSpec =
       startIn?: string
       run?: string
       typed?: string
+      /** Typed at the first prompt of a split, to be where the split pane is; never saved. */
+      again?: string
       /** As administrator inside the tab (after UAC); never saved or restored. */
       admin?: boolean
     }
@@ -657,9 +659,15 @@ export function useWorkspace(
           // the folder the focused pane is in; an SFTP pane splits into a local one.
           // A caught reverse shell is a single connection: a local one opens beside it.
           const from = specsRef.current.get(tab.focused)
+          // In a shell opened by a typed command (`docker exec`, `ssh`): that command again.
+          const inside = from?.kind === 'local' ? (pane?.inside() ?? null) : null
           const base: TerminalSpec =
             from?.kind === 'local'
-              ? { kind: 'local', shell: from.shell }
+              ? {
+                  kind: 'local',
+                  shell: from.shell,
+                  ...(inside ? { again: inside.command } : {})
+                }
               : from?.kind === 'ssh'
                 ? { kind: 'ssh', spec: from.spec, from: pane?.sessionId() ?? undefined }
                 : from?.kind === 'container'
@@ -674,6 +682,7 @@ export function useWorkspace(
           }
           if (!pane || !from || ['sftp', 'logs', 'project', 'attach'].includes(from.kind))
             split(null)
+          else if (inside) split(inside.cwd)
           else void pane.cwd().then(split, () => split(null))
           return true
         }
