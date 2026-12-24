@@ -77,3 +77,46 @@ test('Settings > Reset to defaults loads the defaults; Save applies them', async
   await page.keyboard.press('Escape')
   await expect(box()).toHaveCount(0)
 })
+
+test('many tabs scroll in the bar; "+", settings and window buttons keep their place', async () => {
+  const tabs = page.locator('.tabs [data-tab]')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600))
+  for (let n = await tabs.count(); n < 14; n++) {
+    await page.locator('.titlebar').getByRole('button', { name: 'New tab', exact: true }).click()
+    await expect(tabs).toHaveCount(n + 1)
+  }
+  const bar = page.locator('.titlebar')
+  const add = (await bar.getByRole('button', { name: 'New tab', exact: true }).boundingBox())!
+  const gear = (await bar.getByRole('button', { name: 'Settings' }).boundingBox())!
+  const controls = (await page.locator('.controls').boundingBox())!
+  const width = await page.evaluate(() => window.innerWidth)
+  expect(add.x + add.width).toBeLessThanOrEqual(gear.x)
+  expect(controls.x + controls.width).toBeLessThanOrEqual(width + 1)
+
+  // The active tab is in sight, at the end and at the start.
+  const inSight = async (): Promise<boolean> => {
+    const tab = (await page.locator('.tabs .tab.active').boundingBox())!
+    const strip = (await page.locator('.tab-strip').boundingBox())!
+    return tab.x >= strip.x - 1 && tab.x + tab.width <= strip.x + strip.width + 1
+  }
+  await expect.poll(inSight).toBe(true)
+  await page.screenshot({ path: 'test-results/many-tabs.png' })
+  await page.locator('.tab-strip').hover()
+  await page.mouse.wheel(0, -5000)
+  await expect.poll(() => page.locator('.tab-strip').evaluate((e) => e.scrollLeft)).toBe(0)
+  await tabs.first().click()
+  await expect(tabs.first()).toHaveClass(/active/)
+  await expect.poll(inSight).toBe(true)
+
+  // The terminal chooser opens whole, below the bar.
+  await bar.locator('.shell-menu-button').click()
+  const menu = page.locator('.shell-menu')
+  await expect(menu).toBeVisible()
+  await menu.locator('button').last().hover()
+  await page.screenshot({ path: 'test-results/many-tabs-menu.png' })
+  const m = (await menu.boundingBox())!
+  expect(m.x + m.width).toBeLessThanOrEqual(width)
+  // A menu past the edge used to push the whole window sideways.
+  expect((await page.locator('.titlebar').boundingBox())!.x).toBe(0)
+  await page.keyboard.press('Escape')
+})

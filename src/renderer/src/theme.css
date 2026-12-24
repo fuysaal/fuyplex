@@ -219,6 +219,18 @@ button {
   min-width: 0;
   padding: 0 var(--space-1);
 }
+/* Only the tabs scroll: "+" and its menu stay outside, so they are never cut or pushed away. */
+.tab-strip {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  align-self: stretch;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
 /* "+" and the terminal chooser read as one split button, right after the last tab. */
 .new-tab-group {
   display: flex;
