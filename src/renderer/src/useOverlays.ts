@@ -153,6 +153,15 @@ export function useOverlays(): Overlays {
     refreshSnippets()
     refreshWorkspaces()
   }, [refreshSnippets, refreshWorkspaces])
+  useEffect(
+    () =>
+      window.fuyplex.onConfigChanged((kind) => {
+        if (kind === 'hosts' || kind === 'all') void refreshHosts()
+        if (kind === 'snippets' || kind === 'all') refreshSnippets()
+        if (kind === 'workspaces' || kind === 'all') refreshWorkspaces()
+      }),
+    [refreshHosts, refreshSnippets, refreshWorkspaces]
+  )
   const openPalette = useCallback(() => {
     void refreshHosts()
     refreshSnippets()

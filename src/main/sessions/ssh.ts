@@ -23,6 +23,7 @@ import type { ProxySpec } from '../../shared/types'
 import {
   auditBanner,
   auditNegotiation,
+  auditWarning,
   offerCollector,
   type LoginFacts,
   type Negotiated,
@@ -30,12 +31,30 @@ import {
 } from '../../shared/sshAudit'
 import type { Duplex } from 'node:stream'
 import { startForwards } from './tunnels'
+import { createCurtain, findPrompt, type CleanStart, type Curtain } from './cleanStart'
+import {
+  createElevator,
+  isRemoteDir,
+  MARK_VAR,
+  parseShellState,
+  shellCommand,
+  shellStateCommand,
+  type Elevation,
+  type Elevator,
+  type ShellState
+} from './remoteShell'
+
+export { isRemoteDir }
 
 export { OPENSSH_AGENT_PIPE as AGENT_PIPE } from './agents'
 import { OPENSSH_AGENT_PIPE as AGENT_PIPE } from './agents'
 /** Handshake + auth budget. Paused while a prompt waits for the user. */
 export const READY_TIMEOUT_MS = 15000
 const KEEPALIVE_MS = 30000
+/** After a question of the login: how long a waiting command waits for the prompt. */
+const AWAIT_PROMPT_MS = 60_000
+/** The prompt is complete once nothing follows it for this long. */
+const PROMPT_QUIET_MS = 60
 
 /** A prompt promise; brokers that can cancel attach the request id. */
 export type PromptRequest<T> = Promise<T> & { requestId?: string }
@@ -81,6 +100,10 @@ export interface SshTarget {
   agentForward?: boolean
   /** Connect with Windows OpenSSH (ssh.exe) instead of the built-in client. */
   systemSsh?: boolean
+  /** Become root after the login; the terminal answers the question with rootSecret. */
+  elevate?: Elevation | null
+  /** Password for su or sudo; null = none saved, the user types it. */
+  rootSecret?: ((how: Elevation) => Promise<string | null>) | null
 }
 
 /** TCP port of an X display ("localhost:0" → 6000). */
@@ -94,6 +117,10 @@ export interface SshOptions extends SshTarget {
   rows: number
   /** Start the shell in this remote folder (a split of another pane). */
   startIn?: string
+  /** Typed at root's prompt once `elevate` worked. */
+  thenRun?: string | null
+  /** Show nothing of the login, only the prompt (see cleanStart.ts); null = show it all. */
+  clean?: CleanStart | null
   /** Print an SSH security check (negotiated algorithms) when connected. */
   audit?: boolean
   /** With `audit`: also the hardening tips (default on). */
@@ -102,33 +129,15 @@ export interface SshOptions extends SshTarget {
   transfer?: TransferUi | null
 }
 
-/** Usable as a start folder: absolute, and safe inside single quotes in sh and fish. */
-export const isRemoteDir = (p: unknown): p is string =>
-  // eslint-disable-next-line no-control-regex
-  typeof p === 'string' && p.startsWith('/') && p.length <= 4096 && !/['\\\x00-\x1f]/.test(p)
-
 /**
  * Shell command that starts the user's login shell in `dir`. Run through the
  * user's own shell (sh, bash, zsh or fish); a missing folder just stays at home.
  */
 export const startInCommand = (dir: string): string => `cd '${dir}' 2>/dev/null; exec $SHELL -l`
 
-/** Name of the variable that marks this terminal's processes on the server. */
-const MARK_VAR = 'LC_FUYPLEX_TERM'
-
-/**
- * sh script that prints the folder of the shell marked with `id` (its top
- * process, not a child it runs). Linux /proc only; prints nothing elsewhere.
- * Fed to `/bin/sh -s` so the user's own shell (fish, …) does not matter.
- */
-export const cwdLookupCommand = (id: string): string =>
-  `m='${MARK_VAR}=${id}'; for d in /proc/[0-9]*; do ` +
-  `tr '\\0' '\\n' 2>/dev/null < $d/environ | grep -qx "$m" || continue; ` +
-  `pp=$(sed -n 's/^PPid:[[:space:]]*//p' $d/status 2>/dev/null); ` +
-  `tr '\\0' '\\n' 2>/dev/null < /proc/$pp/environ | grep -qx "$m" && continue; ` +
-  `readlink $d/cwd && break; done`
-
 const CWD_LOOKUP_MS = 3000
+/** Typed before the terminal is there; more than this is not typing. */
+const MAX_TYPED_AHEAD = 16 * 1024
 
 /** Callbacks of one SSH connection (see connectSsh). */
 export interface SshLinkEvents {
@@ -358,7 +367,7 @@ function savedHostAuthSteps(
         {
           method: 'publickey',
           run: async () => {
-            throw new SshFailure('no SSH agent is running (Settings > Features > SSH agent)')
+            throw new SshFailure('no SSH agent is running (Settings > Connections > SSH agent)')
           }
         }
       ]
@@ -669,77 +678,50 @@ export function sshLatency(client: Client, timeoutMs = 5000): Promise<number | n
   })
 }
 
+/** One connection and the terminals on it: splits of a pane share its login. */
+interface Shared {
+  link: SshLink
+  client: Client | null
+  panes: Set<ShellPane>
+}
+
+interface ShellPane {
+  session: Session
+  /** `passing` = matters only until the prompt is there. */
+  say(text: string, passing: boolean): void
+  ended(code: number | null): void
+  open(client: Client): void
+}
+
 /** Interactive shell over SSH, shown in a terminal pane. */
 export function createSshSession(opts: SshOptions, deps: SshDeps): Session {
-  const dataCbs: Array<(d: string) => void> = []
-  const exitCbs: Array<(code: number | null) => void> = []
-  let stream: ClientChannel | null = null
-  let exitCode: number | null = null
-  let cols = opts.cols
-  let rows = opts.rows
-
-  const emitData = (d: string): void => {
-    if (d) for (const cb of dataCbs) cb(d)
-  }
-
   let stopForwards: (() => void) | null = null
-  let client: Client | null = null
-  let transfer: TerminalTransfer | null = null
-  // Marks the shell's processes so the folder can be found (servers that accept
-  // LC_* variables, as Debian and Ubuntu do by default).
-  const mark = randomUUID()
-  const onChannel = (err: Error | undefined, ch: ClientChannel): void => {
-    if (err) return link.fail(err)
-    if (link.isFinished()) {
-      ch.close()
-      return
-    }
-    stream = ch
-    const out = new StringDecoder('utf8')
-    const errOut = new StringDecoder('utf8')
-    if (opts.transfer) {
-      const t = new TerminalTransfer({
-        toTerminal: (b) => emitData(out.write(b)),
-        toServer: (b) => {
-          if (!link.isFinished()) ch.write(b)
-        },
-        ui: opts.transfer,
-        columns: cols
-      })
-      transfer = t
-      ch.on('data', (b: Buffer) => t.fromServer(b))
-    } else ch.on('data', (b: Buffer) => emitData(out.write(b)))
-    ch.stderr.on('data', (b: Buffer) => emitData(errOut.write(b)))
-    ch.on('exit', (code: unknown) => {
-      if (typeof code === 'number') exitCode = code
-    })
-    ch.on('close', () => link.finish(exitCode ?? 0))
-  }
+  const panes = new Set<ShellPane>()
+  const say = (t: string, passing = false): void => panes.forEach((p) => p.say(t, passing))
   const link = connectSsh(opts, deps, {
-    info: (t) => emitData(`\x1b[2m[fuyplex] ${t}\x1b[0m\r\n`),
-    error: (t) => emitData(`\r\n\x1b[31m[fuyplex] ${t}\x1b[0m\r\n`),
+    info: (t) => say(`\x1b[2m[fuyplex] ${t}\x1b[0m\r\n`, true),
+    error: (t) => say(`\r\n\x1b[31m[fuyplex] ${t}\x1b[0m\r\n`),
     handshake: opts.audit
       ? (n, offer, login) => {
           const a = auditNegotiation(n, offer, login)
-          emitData(auditBanner(opts.auditTips === false ? { ...a, tips: [] } : a))
+          if (opts.clean) say(auditWarning(a))
+          else say(auditBanner(opts.auditTips === false ? { ...a, tips: [] } : a))
         }
       : undefined,
     ended: (code) => {
       stopForwards?.()
-      for (const cb of exitCbs) cb(code)
+      for (const p of [...panes]) p.ended(code)
     },
     ready: (c) => {
       if (opts.forwards && opts.forwards.length > 0) {
         stopForwards = startForwards(
           c,
           opts.forwards,
-          (text, ok) => emitData(`\x1b[${ok ? '2' : '33'}m[fuyplex] ${text}\x1b[0m\r\n`),
+          (text, ok) => say(`\x1b[${ok ? '2' : '33'}m[fuyplex] ${text}\x1b[0m\r\n`, ok),
           `${opts.username}@${opts.host}:${opts.port}`
         )
       }
-      const pty = { term: 'xterm-256color', cols, rows }
-      const env = { [MARK_VAR]: mark }
-      client = c
+      shared.client = c
       // X11: programs on the server draw through the X server on this PC.
       const xport = opts.x11 ? x11Port(opts.x11) : null
       if (xport !== null) {
@@ -755,18 +737,265 @@ export function createSshSession(opts: SshOptions, deps: SshDeps): Session {
           })
         })
       }
-      const x11 = xport !== null ? { x11: true as const } : {}
-      if (opts.startIn !== undefined && isRemoteDir(opts.startIn)) {
-        c.exec(startInCommand(opts.startIn), { pty, env, ...x11 }, onChannel)
-      } else {
-        c.shell(pty, { env, ...x11 }, onChannel)
-      }
+      first.open(c)
     }
   })
+  const shared: Shared = { link, client: null, panes }
+  const first = shellPane(shared, opts, deps, false)
+  return first.session
+}
 
-  return {
+/** A terminal on a shared connection; `split` = opened beside another one on it. */
+function shellPane(shared: Shared, opts: SshOptions, deps: SshDeps, split: boolean): ShellPane {
+  const { link } = shared
+  const dataCbs: Array<(d: string) => void> = []
+  const exitCbs: Array<(code: number | null) => void> = []
+  let stream: ClientChannel | null = null
+  let exitCode: number | null = null
+  let cols = opts.cols
+  let rows = opts.rows
+  let over = false
+  // The server refused another terminal on this connection: the split has its own then.
+  let own: Session | null = null
+
+  const emitData = (d: string): void => {
+    if (d) for (const cb of dataCbs) cb(d)
+  }
+  let transfer: TerminalTransfer | null = null
+  let elevator: Elevator | null = null
+  // Root's prompt is still to come; false when su failed or was not asked for.
+  let becoming = false
+  // Typed before there was a shell to read it (a workspace pane's command, the first keys
+  // after a split). It must not end up in the password question.
+  let ahead: string | null = ''
+  // The login asks something: `ahead` waits for the prompt after the user's answer.
+  let awaiting = false
+  let answered = ''
+  let atPrompt: ReturnType<typeof setTimeout> | null = null
+  let giveUp: ReturnType<typeof setTimeout> | null = null
+  const stopAwaiting = (): void => {
+    awaiting = false
+    answered = ''
+    if (atPrompt) clearTimeout(atPrompt)
+    if (giveUp) clearTimeout(giveUp)
+  }
+  const awaitPrompt = (): void => {
+    awaiting = true
+    giveUp = setTimeout(() => {
+      stopAwaiting()
+      ahead = null
+    }, AWAIT_PROMPT_MS)
+  }
+  const lookForPrompt = (d: string): void => {
+    if (!awaiting) return
+    if (atPrompt) clearTimeout(atPrompt)
+    answered = (answered + d).slice(-8000)
+    if (!findPrompt(answered)) return
+    atPrompt = setTimeout(() => {
+      stopAwaiting()
+      sendAhead()
+    }, PROMPT_QUIET_MS)
+  }
+  const hiddenCbs: Array<(d: string) => void> = []
+  const hide = (d: string): void => hiddenCbs.forEach((cb) => cb(d))
+  const curtain: Curtain | null = opts.clean
+    ? createCurtain({
+        mode: opts.clean,
+        // Known only once a split has asked the shell it came from.
+        root: () => !!opts.elevate,
+        busy: () => becoming,
+        show: emitData,
+        hidden: hide,
+        opened: (canType) => {
+          if (!canType && ahead && !becoming) awaitPrompt()
+          else sendAhead()
+        }
+      })
+    : null
+  const sendAhead = (): void => {
+    if (!stream || becoming || awaiting || curtain?.held || ahead === null) return
+    const d = ahead
+    ahead = null
+    if (d && !gone()) stream.write(d)
+  }
+  // Marks the shell's processes so the folder can be found (servers that accept
+  // LC_* variables, as Debian and Ubuntu do by default).
+  const mark = randomUUID()
+
+  const ended = (code: number | null): void => {
+    if (over) return
+    over = true
+    shared.panes.delete(pane)
+    elevator?.stop()
+    curtain?.release()
+    stopAwaiting()
+    for (const cb of exitCbs) cb(code)
+  }
+  /** This terminal is done; the last one takes the connection with it. */
+  const leave = (code: number | null): void => {
+    if (over) return
+    if (shared.panes.size > 1) {
+      ended(code)
+      stream?.close()
+    } else link.finish(code)
+  }
+  const gone = (): boolean => over || link.isFinished()
+
+  /** The screen is behind; the server waits (see SessionManager). */
+  let paused = false
+  const onChannel = (err: Error | undefined, ch: ClientChannel): void => {
+    if (err) {
+      if (over) return
+      if (!split) return link.fail(err)
+      shared.panes.delete(pane)
+      own = createSshSession({ ...opts, forwards: [], cols, rows }, deps)
+      own.onData(emitData)
+      own.onHidden?.(hide)
+      if (paused) own.pause?.()
+      if (ahead) own.write(ahead)
+      ahead = null
+      own.onExit(ended)
+      // The other terminals were closed meanwhile: nobody uses this connection any more.
+      if (shared.panes.size === 0) link.finish(null)
+      return
+    }
+    if (gone()) {
+      ch.close()
+      return
+    }
+    stream = ch
+    becoming = !!opts.elevate
+    const out = new StringDecoder('utf8')
+    const errOut = new StringDecoder('utf8')
+    const show = (d: string): void => {
+      if (curtain) curtain.output(d)
+      else emitData(d)
+      lookForPrompt(d)
+      elevator?.output(d)
+    }
+    const { elevate: how, rootSecret } = opts
+    /** What to type at root's prompt. */
+    const goThere = (): string | null => {
+      const cd = opts.thenRun ?? (isRemoteDir(opts.startIn) ? `cd '${opts.startIn}'` : null)
+      if (curtain?.held) {
+        if (cd) curtain.handled(true)
+        return cd && `${cd} && clear`
+      }
+      // The user typed the password. After a reconnect a clear would take the history.
+      if (opts.clean === 'keep') return cd
+      return cd ? `${cd} && clear` : opts.clean ? 'clear' : null
+    }
+    if (how) {
+      elevator = createElevator({
+        how,
+        secret: rootSecret ? () => rootSecret(how) : null,
+        then: goThere,
+        write: (d) => {
+          if (!gone()) ch.write(d)
+        },
+        on: (e) => {
+          if (e === 'asked') curtain?.wait()
+          else if (e === 'answered') curtain?.handled(false)
+          else curtain?.release()
+        },
+        done: (root) => {
+          becoming = false
+          if (!root) {
+            ahead = null
+            curtain?.release()
+          } else sendAhead()
+        }
+      })
+    }
+    if (opts.transfer) {
+      const t = new TerminalTransfer({
+        toTerminal: (b) => show(out.write(b)),
+        toServer: (b) => {
+          if (!gone()) ch.write(b)
+        },
+        ui: opts.transfer,
+        columns: cols
+      })
+      transfer = t
+      ch.on('data', (b: Buffer) => t.fromServer(b))
+    } else ch.on('data', (b: Buffer) => show(out.write(b)))
+    if (paused) ch.pause()
+    ch.stderr.on('data', (b: Buffer) => {
+      curtain?.release()
+      emitData(errOut.write(b))
+    })
+    ch.on('exit', (code: unknown) => {
+      if (typeof code === 'number') exitCode = code
+    })
+    ch.on('close', () => leave(exitCode ?? 0))
+    sendAhead()
+  }
+
+  const open = (c: Client): void => {
+    const pty = { term: 'xterm-256color', cols, rows }
+    const env = { [MARK_VAR]: mark }
+    const x11 = opts.x11 && x11Port(opts.x11) !== null ? { x11: true as const } : {}
+    try {
+      // Only when needed: Windows servers and network devices have no /bin/sh.
+      if (opts.elevate || isRemoteDir(opts.startIn))
+        c.exec(
+          shellCommand(mark, { dir: opts.startIn, elevate: opts.elevate }),
+          { pty, env, ...x11 },
+          onChannel
+        )
+      else c.shell(pty, { env, ...x11 }, onChannel)
+    } catch (err) {
+      // The connection ended meanwhile; its own events tell the terminal.
+      if (!split) link.fail(err)
+    }
+  }
+
+  /** What the shell is doing now; null when the server cannot tell. */
+  const state = (): Promise<ShellState | null> => {
+    const c = shared.client
+    if (!c || gone()) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      let out = ''
+      const done = (v: ShellState | null): void => {
+        clearTimeout(timer)
+        resolve(v)
+      }
+      const timer = setTimeout(() => done(null), CWD_LOOKUP_MS)
+      try {
+        c.exec('/bin/sh -s', (err, ch) => {
+          if (err) return done(null)
+          ch.end(shellStateCommand(mark) + '\n')
+          ch.on('data', (b: Buffer) => {
+            if (out.length < 65536) out += b.toString('utf8')
+          })
+          ch.stderr.resume()
+          ch.on('close', () => done(parseShellState(out)))
+        })
+      } catch {
+        done(null)
+      }
+    })
+  }
+
+  const session: Session = {
     write: (d) => {
-      if (!stream || link.isFinished()) return
+      if (own) return own.write(d)
+      if (gone()) return
+      // Ctrl+C is for what runs now, and nothing typed before it may follow.
+      if (d === '\x03' && ahead) {
+        stopAwaiting()
+        ahead = stream ? null : ''
+        if (!stream) return
+      }
+      // What is typed while becoming root, or at a question of the login, is the answer.
+      const answers = becoming || awaiting || d.startsWith('\x1b')
+      if (ahead !== null && (!stream || (ahead && !answers))) {
+        if (ahead.length + d.length <= MAX_TYPED_AHEAD) ahead += d
+        return
+      }
+      if (!stream) return
+      elevator?.typed(d)
+      curtain?.typed(d)
       try {
         if (transfer) transfer.fromUser(d)
         else stream.write(d)
@@ -777,59 +1006,78 @@ export function createSshSession(opts: SshOptions, deps: SshDeps): Session {
     resize: (c, r) => {
       cols = c
       rows = r
+      if (own) return own.resize(c, r)
       transfer?.setColumns(c)
-      if (!stream || link.isFinished()) return
+      if (!stream || gone()) return
       try {
         stream.setWindow(r, c, 0, 0)
       } catch {
         /* channel gone */
       }
     },
-    close: () => link.finish(null),
+    pause: () => {
+      paused = true
+      if (own) own.pause?.()
+      else stream?.pause()
+    },
+    resume: () => {
+      paused = false
+      if (own) own.resume?.()
+      else stream?.resume()
+    },
+    close: () => (own ? own.close() : leave(null)),
     onData: (cb) => {
       dataCbs.push(cb)
+    },
+    onHidden: (cb) => {
+      hiddenCbs.push(cb)
     },
     onExit: (cb) => {
       exitCbs.push(cb)
     },
-    latency: () => (client ? sshLatency(client) : Promise.resolve(null)),
-    openSftp: () =>
-      new Promise((resolve, reject) => {
-        const c = client
-        if (!c || link.isFinished()) return reject(new Error('NOT_READY'))
+    latency: () => {
+      if (own?.latency) return own.latency()
+      return shared.client ? sshLatency(shared.client) : Promise.resolve(null)
+    },
+    openSftp: () => {
+      if (own?.openSftp) return own.openSftp()
+      return new Promise((resolve, reject) => {
+        const c = shared.client
+        if (!c || gone()) return reject(new Error('NOT_READY'))
         try {
           c.sftp((err, sftp) => (err ? reject(err) : resolve(sftp)))
         } catch (err) {
           reject(err instanceof Error ? err : new Error(String(err)))
         }
-      }),
-    cwd: () => {
-      const c = client
-      if (!c || link.isFinished()) return Promise.resolve(null)
-      return new Promise((resolve) => {
-        let out = ''
-        const done = (v: string | null): void => {
-          clearTimeout(timer)
-          resolve(v)
-        }
-        const timer = setTimeout(() => done(null), CWD_LOOKUP_MS)
-        try {
-          c.exec('/bin/sh -s', (err, ch) => {
-            if (err) return done(null)
-            ch.end(cwdLookupCommand(mark) + '\n')
-            ch.on('data', (b: Buffer) => {
-              if (out.length < 8192) out += b.toString('utf8')
-            })
-            ch.stderr.resume()
-            ch.on('close', () => {
-              const dir = out.split('\n')[0].trim()
-              done(isRemoteDir(dir) ? dir : null)
-            })
-          })
-        } catch {
-          done(null)
-        }
       })
+    },
+    cwd: () => (own?.cwd ? own.cwd() : state().then((s) => s?.cwd ?? null)),
+    split: (size, startIn) => {
+      if (own?.split) return own.split(size, startIn)
+      // Still logging in, or no terminal yet: nothing to share.
+      if (!shared.client || !stream || gone()) return null
+      const beside: SshOptions = { ...opts, ...size, startIn, thenRun: null }
+      if (opts.clean) beside.clean = 'clear'
+      const p = shellPane(shared, beside, deps, true)
+      void state().then((s) => {
+        if (s) {
+          // As the shell is now, not as the host is set up: root here means root there.
+          beside.elevate = s.root?.how ?? null
+          beside.startIn = s.root ? undefined : (s.cwd ?? startIn)
+          // Only root may follow this link to the folder root's shell is in.
+          beside.thenRun = s.root ? `cd -P /proc/${s.root.pid}/cwd` : null
+        }
+        if (!link.isFinished() && shared.client) p.open(shared.client)
+      })
+      return p.session
     }
   }
+  const say = (t: string, passing: boolean): void => {
+    if (!curtain) emitData(t)
+    else if (passing) curtain.passing(t)
+    else curtain.note(t)
+  }
+  const pane: ShellPane = { session, say, ended, open }
+  shared.panes.add(pane)
+  return pane
 }

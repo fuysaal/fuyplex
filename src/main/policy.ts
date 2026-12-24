@@ -5,7 +5,7 @@
  * the same names. Read once at start; a changed policy applies after a restart.
  * A policy value always beats the user's setting, and the setting shows as managed.
  */
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Settings } from '../shared/types'
@@ -84,19 +84,33 @@ export function parseRegQuery(out: string): Record<string, unknown> {
   return values
 }
 
+const regExe = (): string =>
+  path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe')
+const REG_OPTIONS = { windowsHide: true, timeout: 5000, encoding: 'utf8' } as const
+
 function readRegistry(key: string): Record<string, unknown> {
   try {
-    const reg = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe')
-    const out = execFileSync(reg, ['query', key], {
-      windowsHide: true,
-      timeout: 5000,
-      encoding: 'utf8'
-    })
-    return parseRegQuery(out)
+    return parseRegQuery(execFileSync(regExe(), ['query', key], REG_OPTIONS))
   } catch {
     return {} // key absent: no policy
   }
 }
+
+/** Like readRegistry, without blocking; the same answer for an absent key. */
+function readRegistryAsync(key: string): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    try {
+      execFile(regExe(), ['query', key], REG_OPTIONS, (err, out) =>
+        resolve(err ? {} : parseRegQuery(out))
+      )
+    } catch {
+      resolve({})
+    }
+  })
+}
+
+const USER_KEY = 'HKCU\\SOFTWARE\\Policies\\Fuyplex'
+const MACHINE_KEY = 'HKLM\\SOFTWARE\\Policies\\Fuyplex'
 
 /** The policy in force: machine first, then user (machine values win). */
 export function readPolicy(env: Record<string, string | undefined> = process.env): Policy {
@@ -104,8 +118,8 @@ export function readPolicy(env: Record<string, string | undefined> = process.env
     // Tests point this at a private key so they never touch real policies.
     if (testHooksAllowed(env) && env.FUYPLEX_POLICY_KEY)
       return policyFrom(readRegistry(env.FUYPLEX_POLICY_KEY))
-    const user = readRegistry('HKCU\\SOFTWARE\\Policies\\Fuyplex')
-    const machine = readRegistry('HKLM\\SOFTWARE\\Policies\\Fuyplex')
+    const user = readRegistry(USER_KEY)
+    const machine = readRegistry(MACHINE_KEY)
     return policyFrom({ ...user, ...machine })
   }
   const file =
@@ -121,6 +135,7 @@ export function readPolicy(env: Record<string, string | undefined> = process.env
 }
 
 let cached: Policy | null = null
+let reading: Promise<void> | null = null
 
 /** The policy read at start (cached for the life of the process). */
 export function policy(): Policy {
@@ -128,9 +143,33 @@ export function policy(): Policy {
   return cached
 }
 
+/**
+ * Reads the policy while the app's modules load, so the first window does not wait for
+ * two reg.exe runs in a row. The app awaits this before it uses any setting; a caller
+ * that cannot wait still gets the policy from the blocking read in policy().
+ */
+export function preloadPolicy(): Promise<void> {
+  return (reading ??= preload(process.env))
+}
+
+async function preload(env: Record<string, string | undefined>): Promise<void> {
+  if (process.platform !== 'win32') {
+    policy()
+    return
+  }
+  const keys =
+    testHooksAllowed(env) && env.FUYPLEX_POLICY_KEY
+      ? [env.FUYPLEX_POLICY_KEY]
+      : [USER_KEY, MACHINE_KEY]
+  const read = await Promise.all(keys.map(readRegistryAsync))
+  // Later keys win: machine over user.
+  cached ??= policyFrom(Object.assign({}, ...read) as Record<string, unknown>)
+}
+
 /** For tests. */
 export function setPolicyForTest(p: Policy | null): void {
   cached = p
+  reading = null
 }
 
 /** Settings keys a policy fixes, with the value it forces. */

@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
 import { expect, test } from 'vitest'
 import {
   bashPS1,
@@ -58,6 +60,28 @@ test("PowerShell: literals are single-quoted with '' escapes", () => {
   expect(expr).toBe("('it''s ') + ('fuysal')")
   expect(powershellPrompt([], false, fixed)).toBe("''")
 })
+
+test('PowerShell: a curly quote, which also ends a string there, cannot start a command', () => {
+  for (const c of ['\u2018', '\u2019', '\u201a', '\u201b'])
+    expect(powershellPrompt(parseTemplate(`x${c}); calc; (${c}y`), false, fixed)).toBe(
+      `('x${c}${c}); calc; (${c}${c}y')`
+    )
+})
+
+test.runIf(process.platform === 'win32')(
+  'real PowerShell prints such a template as text',
+  () => {
+    const text = 'x\u2019); Write-Output PWNED; (\u2019y'
+    const script = `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${powershellPrompt(parseTemplate(text), false, fixed)}`
+    const out = execFileSync(
+      path.join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+      { encoding: 'utf8' }
+    )
+    expect(out.trim()).toBe(text)
+  },
+  30000
+)
 
 test('the prompt host is the short name, as \\h and zsh %m show it', () => {
   expect(shortHost('Mac-Mini.local')).toBe('mac-mini')

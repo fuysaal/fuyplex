@@ -5,6 +5,8 @@ export interface PasteRequest {
   /** Line breaks in the text: each one would run a command. */
   lines: number
   text: string
+  /** Why the text looks dangerous, else null. */
+  risk: string | null
   /** The terminal belongs to a production host (the warning cannot be muted). */
   production: boolean
   /** Broadcast is on: the text goes to every pane of the tab. */
@@ -25,7 +27,7 @@ const subs = new Set<() => void>()
 const notify = (): void => subs.forEach((f) => f())
 
 /**
- * Asks before a multi-line paste. One question at a time: a new paste while one is
+ * Asks before a multi-line or risky paste. One question at a time: a new paste while one is
  * open declines the older one, so a stale preview can never be confirmed.
  */
 export function askPaste(r: PasteRequest): Promise<PasteAnswer> {

@@ -4,6 +4,7 @@ import { fingerprint, type KnownHosts } from '../store/knownHosts'
 import type { SshPrompts, SshTarget } from './ssh'
 import type { Session } from './types'
 import {
+  ASKPASS_ARGS,
   AskpassServer,
   askpassVia,
   createSystemSshSession,
@@ -14,7 +15,8 @@ import {
   systemSshArgs,
   trustForOpenSsh,
   userKnownHosts,
-  writeProxyHelper,
+  withoutProxyAskpass,
+  proxyHelper,
   PROXY_HELPER_ENV,
   type ProxyHelper
 } from './systemSsh'
@@ -26,10 +28,9 @@ import { openProxy } from './proxy'
  */
 export class SystemSshHosts {
   private readonly askpass: AskpassServer
-  private helper: ProxyHelper | null = null
 
   constructor(
-    private readonly askpassDir: string,
+    private readonly helpers: string,
     private readonly d: {
       knownHosts: KnownHosts
       prompts: SshPrompts
@@ -39,19 +40,24 @@ export class SystemSshHosts {
       knownHostsFile?: string
     }
   ) {
-    this.askpass = new AskpassServer(askpassDir)
+    this.askpass = new AskpassServer(helpers)
   }
 
   /** The proxy helper, only for hosts with a SOCKS or HTTP proxy. */
   private proxyFor(t: SshTarget): ProxyHelper | null {
     if (!t.proxy || t.proxy.type === 'command') return null
-    this.helper ??= writeProxyHelper(this.askpassDir)
-    return this.helper
+    return proxyHelper(this.helpers)
   }
 
   private isolate(): string[] {
     const f = this.d.knownHostsFile
     return f ? ['-F', 'NUL', '-o', `UserKnownHostsFile=${f}`] : []
+  }
+
+  /** Arguments for an ssh.exe whose questions askpass answers. */
+  private withAskpass(ssh: string, args: string[]): Promise<string[]> {
+    // ssh uses the last -F, so a test's NUL config still wins.
+    return withoutProxyAskpass(ssh, [...ASKPASS_ARGS, ...this.isolate(), ...args], this.helpers)
   }
 
   private ssh(): string {
@@ -64,7 +70,7 @@ export class SystemSshHosts {
   async openSftp(t: SshTarget): Promise<SFTPWrapper> {
     const ssh = this.ssh()
     const helper = this.proxyFor(t)
-    const args = [...this.isolate(), ...systemSshArgs(t, 'sftp', undefined, helper)]
+    const args = await this.withAskpass(ssh, systemSshArgs(t, 'sftp', undefined, helper))
     const { knownHosts, prompts } = this.d
     await trustForOpenSsh(t, {
       keygen: keygenFor(ssh),
@@ -106,13 +112,18 @@ export class SystemSshHosts {
       )
     )
     const env = helper ? { ...reg.env, ...PROXY_HELPER_ENV } : reg.env
-    return openSystemSftp(ssh, args, env, reg.release, undefined, stop.signal)
+    return openSystemSftp(ssh, args, env, reg.release, undefined, stop.signal, reg.cwd)
   }
 
   /** A terminal running ssh.exe; its SFTP panel opens a second ssh.exe. */
-  terminal(t: SshTarget, o: { cols: number; rows: number; startIn?: string }): Session {
+  async terminal(
+    t: SshTarget,
+    o: { cols: number; rows: number; startIn?: string }
+  ): Promise<Session> {
     const ssh = this.ssh()
     const helper = this.proxyFor(t)
+    const own = systemSshArgs(t, 'terminal', o.startIn, helper)
+    const args = t.secretFrom ? await this.withAskpass(ssh, own) : [...this.isolate(), ...own]
     // A password manager answers the login through askpass; otherwise ssh.exe asks in
     // the terminal itself, as it always did.
     const reg = t.secretFrom
@@ -123,7 +134,8 @@ export class SystemSshHosts {
     const env = { ...(helper ? PROXY_HELPER_ENV : {}), ...(reg?.env ?? {}) }
     const session = createSystemSshSession({
       ssh,
-      args: [...this.isolate(), ...systemSshArgs(t, 'terminal', o.startIn, helper)],
+      args,
+      cwd: reg?.cwd,
       env: Object.keys(env).length ? env : undefined,
       cols: o.cols,
       rows: o.rows,

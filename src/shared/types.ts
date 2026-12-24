@@ -18,8 +18,20 @@ export interface Settings {
   lineHeight: number
   /** Extra pixels between characters, -2..8. */
   letterSpacing: number
+  /** Least contrast between text and background (1 = colours as the program sent them). */
+  minimumContrast: number
+  /** Tell screen readers what the terminal prints. */
+  screenReader: boolean
   /** Copy selected text to the clipboard as soon as it is selected. */
   copyOnSelect: boolean
+  /** Where Enter and double-click open a host; Ctrl does the other one. */
+  hostOpenIn: 'tab' | 'split'
+  /** `ssh <saved host name>` in a local terminal connects with the saved sign-in. */
+  savedHostCommand: boolean
+  /** SSH terminals start cleared at the prompt; login text and su questions stay hidden. */
+  cleanLogin: boolean
+  /** A new tab starts in the folder of the terminal in front (same kind of shell only). */
+  newTabSameFolder: boolean
   /** Ask before pasting text with line breaks (each line would run as a command). */
   pasteWarning: boolean
   /** Desktop notifications for OSC 9/777 and the bell while Fuyplex is in the background. */
@@ -44,6 +56,8 @@ export interface Settings {
   castRecording: boolean
   /** Reopen the tabs, splits, connections and folders of the last run. */
   restoreSession: boolean
+  /** Also bring back what the terminals showed (kept encrypted on this PC). */
+  restoreHistory: boolean
   /** A system-wide key combination shows or hides Fuyplex. */
   globalHotkeyEnabled: boolean
   globalHotkey: string
@@ -58,10 +72,22 @@ export interface Settings {
   commandNotifySeconds: number
   /** SFTP: edit remote files in a local editor; saved changes are uploaded. */
   remoteEditEnabled: boolean
+  /** SFTP opened from a terminal goes to the folder the terminal goes to. */
+  sftpFollowTerminal: boolean
   /** Editor for remote files; "" = the program Windows uses for the file type. */
   externalEditor: string
   /** Find text in every open terminal (Ctrl+Shift+F). */
   globalSearchEnabled: boolean
+  /** Docker / Podman containers and Kubernetes pods in the palette and the Terminals window. */
+  containersEnabled: boolean
+  /** Port forwards of saved hosts and the Tunnels window. */
+  tunnelsEnabled: boolean
+  /** Host passwords read from 1Password, Bitwarden or KeePassXC. */
+  passwordManagersEnabled: boolean
+  /** File panes for SSH hosts. */
+  sftpEnabled: boolean
+  /** Saved commands and macros: the palette, the button bar and their settings page. */
+  snippetsEnabled: boolean
   /** Settings > SSH keys: create keys and install them on servers. */
   keyManagerEnabled: boolean
   /** Saved layouts that open several panes (and their commands) at once. */
@@ -311,7 +337,15 @@ export interface Host {
    * connecting instead of saving it; null = saved in Fuyplex or asked.
    */
   vault: VaultRef | null
+  /** SSH only: become root right after the login, with `su -` or `sudo -i`; null = no. */
+  elevate: Elevation | null
+  /** A password for `elevate` is saved (root's for su, the user's own for sudo). */
+  hasRootSecret: boolean
 }
+
+export type Elevation = 'su' | 'sudo'
+
+export const isElevation = (v: unknown): v is Elevation => v === 'su' || v === 'sudo'
 
 /**
  * L: 127.0.0.1:bindPort here → host:port seen from the server (ssh -L).
@@ -357,6 +391,10 @@ export interface HostInput {
   proxy?: ProxySpec | null
   /** undefined = keep, null = none. A reference removes the saved secret. */
   vault?: VaultRef | null
+  /** undefined = keep, null = none. */
+  elevate?: Elevation | null
+  /** undefined = keep, null = remove, string = set. Needs `elevate`. */
+  rootSecret?: string | null
 }
 
 export interface HostKeyPrompt {

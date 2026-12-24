@@ -78,6 +78,7 @@ test('managed settings show the forced value, cannot be changed, and say who set
   const ai = settings().getByLabel(/Local AI assistant/)
   await expect(ai).not.toBeChecked()
   await expect(ai).toBeDisabled()
+  await settings().getByRole('button', { name: 'Connections' }).click()
   const audit = settings().getByLabel(/Check a server's security on connect/)
   await expect(audit).toBeChecked()
   await expect(audit).toBeDisabled()

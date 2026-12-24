@@ -206,7 +206,7 @@ export default function AppearancePane({ draft, onChange }: Props): React.JSX.El
           />
         </label>
       </Section>
-      <Section title="Cursor and spacing" summary={CURSOR_LABELS[draft.cursorStyle]}>
+      <Section title="Cursor, spacing and readability" summary={CURSOR_LABELS[draft.cursorStyle]}>
         <div className="row">
           <label>
             Cursor
@@ -256,7 +256,28 @@ export default function AppearancePane({ draft, onChange }: Props): React.JSX.El
               onChange={(e) => onChange({ ...draft, letterSpacing: e.target.value })}
             />
           </label>
+          <label>
+            Text contrast
+            <select
+              className="field"
+              value={draft.minimumContrast}
+              onChange={(e) => onChange({ ...draft, minimumContrast: Number(e.target.value) })}
+            >
+              <option value={1}>As the program sent it</option>
+              <option value={3}>At least 3:1</option>
+              <option value={4.5}>At least 4.5:1 (easier to read)</option>
+              <option value={7}>At least 7:1 (highest)</option>
+            </select>
+          </label>
         </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.screenReader}
+            onChange={(e) => onChange({ ...draft, screenReader: e.target.checked })}
+          />
+          Screen reader support (reads terminal output aloud; slower with a lot of output)
+        </label>
       </Section>
       <Section title="File list colours">
         <ListingColours draft={draft} onChange={onChange} />

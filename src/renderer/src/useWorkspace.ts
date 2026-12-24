@@ -1,10 +1,18 @@
+import type { OpenWhere } from './openWhere'
 import { containerTitle, type ContainerTarget } from '../../shared/containers'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { Dispatch } from 'react'
-import { MAX_TAB_TITLE, tabsReducer, type TabsAction, type TabsState } from './layout/tabs'
+import {
+  MAX_TAB_TITLE,
+  tabsReducer,
+  type Tab,
+  type TabsAction,
+  type TabsState
+} from './layout/tabs'
 import { leaves, type PaneId } from './layout/splitTree'
 import { DISCONNECTED } from './layout/tabIcon'
-import { matchAction, type Action } from './keys/keybindings'
+import { matchAction, normalizeChord, type Action } from './keys/keybindings'
+import { actionOn } from '../../shared/featureSwitches'
 import { focusActiveTerminal, isModalOpen, isRecording } from './modal'
 import type { PaneHandle, PaneSignal } from './components/TerminalPane'
 import {
@@ -14,10 +22,12 @@ import {
   shellForAction,
   shellForAdminAction
 } from '../../shared/shells'
-import type { Settings, ShellId, ShellInfo } from '../../shared/types'
+import type { Host, Settings, ShellId, ShellInfo } from '../../shared/types'
 import type { Source } from './components/sftp/source'
 import { withFreshIds, type Snapshot } from '../../shared/snapshot'
 import { fromSaved, takeSnapshot } from './layout/saved'
+import { restoredText } from './layout/restoredText'
+import { movedTerminals, type MovedTabData, type MovedTerminal } from './layout/movedTab'
 
 /** `shell` omitted = the default shell from Settings. */
 /** `startIn`: folder a split inherits from the pane it was split from. */
@@ -32,13 +42,24 @@ export type PaneSpec =
       /** As administrator inside the tab (after UAC); never saved or restored. */
       admin?: boolean
     }
-  | { kind: 'ssh'; spec: { hostId: string } | { target: string }; startIn?: string; run?: string }
+  | {
+      kind: 'ssh'
+      spec: { hostId: string } | { target: string }
+      startIn?: string
+      run?: string
+      /** Session whose connection (and root shell) a split shares. */
+      from?: string
+      /** Opened with `ssh <name>` over this local terminal; null once that one has ended. */
+      over?: { spec: LocalSpec; title: string | null } | null
+    }
   | { kind: 'sftp'; source: Exclude<Source, { kind: 'local' }> }
   | { kind: 'logs' }
   | { kind: 'project' }
   | { kind: 'attach'; connId: string; title: string }
   /** A shell in a Docker container or Kubernetes pod (not restored: containers come and go). */
   | { kind: 'container'; target: ContainerTarget }
+
+type LocalSpec = Extract<PaneSpec, { kind: 'local' }>
 
 /** Panes that run a terminal session. */
 export type TerminalSpec = Exclude<
@@ -51,8 +72,6 @@ export interface AttachSpec {
   connId: string
   title: string
 }
-
-export type OpenWhere = 'tab' | 'splitRight'
 
 export interface FoundLine {
   tabId: string
@@ -67,6 +86,10 @@ export interface FoundLine {
 const MAX_FOUND = 500
 
 const RESIZE_STEP = 0.05
+/** Longest wait for the folder of the terminal in front before a new tab opens without it. */
+const NEW_TAB_WAIT_MS = 250
+/** Hosts of a group shown side by side in one tab; more go to further tabs. */
+const GROUP_PANES = 9
 /** A tab shows at most one desktop notification this often. */
 const TOAST_EVERY_MS = 5000
 const MIN_FONT = 8
@@ -84,6 +107,7 @@ const NO_REPEAT = new Set<Action>([
   'pane.close',
   'tab.close',
   'tab.rename',
+  'tab.detach',
   'window.toggleFullscreen',
   'pane.toggleZoom'
 ])
@@ -110,11 +134,19 @@ export interface Workspace {
   /** Open a pane in a new tab or split the focused pane to the right. `title` overrides the tab title. */
   openPane(spec: PaneSpec, where: OpenWhere, title?: string): void
   onPaneExit(paneId: PaneId, code: number | null): void
+  /** Connects a saved host over the local terminal of a pane, which keeps running below. */
+  coverPane(paneId: PaneId, host: { id: string; name: string }): void
+  /** Ends the connection opened over a local terminal and shows that one again. */
+  uncoverPane(paneId: PaneId): void
+  /** The local terminal below a connection ended. */
+  onBaseExit(paneId: PaneId, code: number | null): void
   /** Takes the disconnected mark off the pane's tab. */
   onPaneReconnect(paneId: PaneId): void
   /** The shell a local pane actually started; retitles a single-pane tab to match. */
   onPaneShell(paneId: PaneId, shell: string): void
   setHandle(id: PaneId, h: PaneHandle | null): void
+  /** The same for the terminal shown over the pane's local one. */
+  setOverHandle(id: PaneId, h: PaneHandle | null): void
   /** Tabs typing into all their panes at once. */
   broadcast: ReadonlySet<string>
   /** Tabs that rang the bell or sent a notification while not looked at. */
@@ -128,6 +160,10 @@ export interface Workspace {
   /** The focused pane of the active tab (a terminal or another kind), or null. */
   focusedHandle(): PaneHandle | null
   runAction(action: Action): void
+  /** Moves a tab to the window at `at` (screen), else to a new one; its sessions keep running. */
+  moveTab(tabId: string, at: { x: number; y: number } | null): void
+  /** Opens several hosts: a tab each, or side by side under `title`. */
+  openHosts(hosts: Host[], where: 'tabs' | 'panes', title: string): void
   /** The open tabs (layout, connections, folders) for the session file; commands are left out. */
   snapshot(): Snapshot
   /** The same for a workspace: panes opened from one keep their command. */
@@ -223,6 +259,12 @@ export function useWorkspace(
         dispatch({ type: 'split', dir: 'row', newId: paneId })
         return
       }
+      if (where === 'split' && cur.active !== null) {
+        const area = document.querySelector('.tab-pane.active')?.getBoundingClientRect()
+        const aspect = area && area.height > 0 ? area.width / area.height : 1.6
+        dispatch({ type: 'splitAuto', newId: paneId, aspect })
+        return
+      }
       const tabId = crypto.randomUUID()
       const tabTitle =
         title ??
@@ -277,8 +319,70 @@ export function useWorkspace(
     [settings]
   )
 
-  const openSnapshot = useCallback((snap: Snapshot): void => {
+  /** The default terminal in a new tab, in the folder of the one in front (Settings > General). */
+  const newTab = useCallback((): void => {
+    const open = (startIn: string | null): void =>
+      openPane(startIn !== null ? { kind: 'local', startIn } : { kind: 'local' }, 'tab')
+    const cur = stateRef.current
+    const id = cur.tabs.find((t) => t.id === cur.active)?.focused
+    const from = id === undefined ? undefined : specsRef.current.get(id)
+    const pane = id === undefined ? undefined : handles.current.get(id)
+    const cfg = settingsRef.current
+    // Another shell's folder may be written in a way this one does not know (WSL paths).
+    const same = from?.kind === 'local' && (from.shell === undefined || from.shell === cfg.shell)
+    if (!cfg.newTabSameFolder || !same || !pane) return open(null)
+    const known = pane.knownCwd()
+    if (known !== null) return open(known)
+    // The shell did not say: look it up, but never keep the user waiting for the tab.
+    let done = false
+    const once = (folder: string | null): void => {
+      if (done) return
+      done = true
+      open(folder)
+    }
+    setTimeout(once, NEW_TAB_WAIT_MS, null)
+    void pane.cwd().then(once, () => once(null))
+  }, [openPane])
+
+  /** Opens several hosts: a tab each, or side by side in as many tabs as they need. */
+  const openHosts = useCallback(
+    (hosts: Host[], where: 'tabs' | 'panes', title: string): void => {
+      if (where === 'tabs') {
+        for (const h of hosts) openPane({ kind: 'ssh', spec: { hostId: h.id } }, 'tab', h.name)
+        return
+      }
+      const area = document.querySelector('.workspace')?.getBoundingClientRect()
+      const aspect = area && area.height > 0 ? area.width / area.height : 1.6
+      for (let i = 0; i < hosts.length; i += GROUP_PANES) {
+        const ids = hosts.slice(i, i + GROUP_PANES).map((h) => [crypto.randomUUID(), h.id] as const)
+        setSpecs((m) => {
+          const next = new Map(m)
+          for (const [id, hostId] of ids) next.set(id, { kind: 'ssh', spec: { hostId } })
+          return next
+        })
+        const first = ids[0][0]
+        const root: Tab['root'] = { kind: 'leaf', id: first }
+        dispatch({
+          type: 'open',
+          tab: {
+            id: crypto.randomUUID(),
+            title: hosts.length > GROUP_PANES ? `${title} ${i / GROUP_PANES + 1}` : title,
+            root,
+            focused: first,
+            zoomed: null,
+            userTitle: true
+          }
+        })
+        for (const [newId] of ids.slice(1)) dispatch({ type: 'splitAuto', newId, aspect })
+        dispatch({ type: 'focus', paneId: first })
+      }
+    },
+    [openPane]
+  )
+
+  const openSnapshot = useCallback((snap: Snapshot, texts?: Record<string, string>): void => {
     const s = withFreshIds(snap, () => crypto.randomUUID())
+    if (texts) restoredText.add(snap, s, texts)
     const add = new Map<PaneId, PaneSpec>()
     for (const [id, p] of Object.entries(s.panes)) add.set(id, fromSaved(p))
     setSpecs((m) => new Map([...m, ...add]))
@@ -346,16 +450,86 @@ export function useWorkspace(
     requestAnimationFrame(() => handles.current.get(f.paneId)?.reveal(f.line, f.col, len))
   }, [])
 
+  // Per pane its own terminal and the one shown over it; `handles` has the visible one.
+  const layers = useRef(new Map<PaneId, [PaneHandle | null, PaneHandle | null]>())
+
+  const moving = useRef(false)
+  const moveTab = useCallback((tabId: string, at: { x: number; y: number } | null): void => {
+    const tabs = stateRef.current.tabs
+    const tab = tabs.find((t) => t.id === tabId)
+    if (!tab || moving.current || (at === null && tabs.length < 2)) return
+    const panes = leaves(tab.root)
+    const terminals = panes.flatMap((id) =>
+      (layers.current.get(id) ?? []).flatMap((h, layer): Array<[string, PaneHandle]> =>
+        h ? [[layer === 0 ? id : `${id}:ssh`, h]] : []
+      )
+    )
+    const isTerminal = (id: PaneId): boolean => layers.current.has(id)
+    const say = uiRef.current.toast
+    if (!panes.every(isTerminal)) return say('Only tabs with terminals can move to another window')
+    if (!terminals.every(([, h]) => h.movable()))
+      return say('This tab is still connecting. Try again when it is ready.')
+    const ids = terminals.flatMap(([, h]) => h.sessionId() ?? [])
+    moving.current = true
+    const go = async (): Promise<void> => {
+      if (!(await window.fuyplex.tabHold(ids))) throw new Error('NOT_HELD')
+      let moved = false
+      try {
+        const data: MovedTabData = {
+          tab,
+          specs: panes.flatMap((id): Array<[PaneId, PaneSpec]> => {
+            const spec = specsRef.current.get(id)
+            return spec ? [[id, spec]] : []
+          }),
+          terminals: await Promise.all(
+            terminals.map(async ([id, h]): Promise<[string, MovedTerminal]> => [
+              id,
+              await h.snapshot()
+            ])
+          )
+        }
+        const last = stateRef.current.tabs.length < 2
+        moved = (await window.fuyplex.tabMove({ ids, tab: data, at, last })) === 'moved'
+      } finally {
+        if (!moved) window.fuyplex.tabClaim(ids)
+      }
+      if (!moved) return
+      for (const [, h] of terminals) h.release()
+      dispatch({ type: 'close', id: tabId })
+    }
+    go()
+      .catch(() => say('The tab could not be moved'))
+      .finally(() => {
+        moving.current = false
+      })
+  }, [])
+
+  /** Opens a tab that came from another window. */
+  const adoptTab = useCallback((m: MovedTabData): void => {
+    for (const [id, terminal] of m.terminals) movedTerminals.add(id, terminal)
+    setSpecs((s) => new Map([...s, ...m.specs]))
+    dispatch({ type: 'open', tab: m.tab })
+  }, [])
+  useEffect(() => window.fuyplex.onTabArrived((tab) => adoptTab(tab as MovedTabData)), [adoptTab])
+
   // Start-up: the last session's tabs when restoring is on, else one terminal.
   useEffect(() => {
     if (started.current) return
     started.current = true
     const fresh = (): void => openPane({ kind: 'local' }, 'tab')
+    if (window.fuyplex.movedTab) {
+      window.fuyplex.tabTake().then((tab) => (tab ? adoptTab(tab as MovedTabData) : fresh()), fresh)
+      return
+    }
     if (!settingsRef.current.restoreSession) return fresh()
-    window.fuyplex
-      .loadSession()
-      .then((snap) => (snap && snap.tabs.length > 0 ? openSnapshot(snap) : fresh()), fresh)
-  }, [openPane, openSnapshot])
+    const texts = settingsRef.current.restoreHistory
+      ? window.fuyplex.loadHistory().catch(() => ({}))
+      : Promise.resolve({})
+    Promise.all([window.fuyplex.loadSession(), texts]).then(
+      ([snap, texts]) => (snap && snap.tabs.length > 0 ? openSnapshot(snap, texts) : fresh()),
+      fresh
+    )
+  }, [openPane, openSnapshot, adoptTab])
 
   // Keep session.json current: soon after a layout change, every 20 s (folders
   // change without one) and when the window closes. Off: the file is removed.
@@ -380,6 +554,51 @@ export function useWorkspace(
     const t = setTimeout(() => window.fuyplex.saveSession(snapshot()), 1000)
     return () => clearTimeout(t)
   }, [restoreOn, snapshot, state, specs])
+
+  // What the terminals show, for the next start: every minute when it changed, soon after a
+  // layout change (the pane ids must match session.json) and when the window closes.
+  const historyOn = settings.restoreSession && settings.restoreHistory
+  const savedTexts = useRef<Record<string, string> | null>(null)
+  const saveTexts = useCallback((always: boolean): void => {
+    const texts: Record<string, string> = {}
+    for (const tab of stateRef.current.tabs)
+      for (const id of leaves(tab.root)) {
+        const text = layers.current.get(id)?.[0]?.history()
+        if (text) texts[id] = text
+      }
+    const was = savedTexts.current
+    const ids = Object.keys(texts)
+    if (
+      !always &&
+      was &&
+      Object.keys(was).length === ids.length &&
+      ids.every((id) => was[id] === texts[id])
+    )
+      return
+    savedTexts.current = texts
+    window.fuyplex.saveHistory(texts)
+  }, [])
+  useEffect(() => {
+    if (!historyOn) {
+      savedTexts.current = null
+      window.fuyplex.saveHistory(null)
+      return
+    }
+    const save = (): void => {
+      if (stateRef.current.tabs.length > 0) saveTexts(true)
+    }
+    const every = setInterval(() => saveTexts(false), 60_000)
+    window.addEventListener('beforeunload', save)
+    return () => {
+      clearInterval(every)
+      window.removeEventListener('beforeunload', save)
+    }
+  }, [historyOn, saveTexts])
+  useEffect(() => {
+    if (!historyOn || state.tabs.length === 0) return
+    const t = setTimeout(() => saveTexts(false), 1000)
+    return () => clearTimeout(t)
+  }, [historyOn, saveTexts, state, specs])
 
   const hadTabs = useRef(false)
   useEffect(() => {
@@ -413,9 +632,22 @@ export function useWorkspace(
       const cur = stateRef.current
       const tab = cur.tabs.find((t) => t.id === cur.active)
       const pane = tab ? handles.current.get(tab.focused) : undefined
+      // A switched-off feature leaves its shortcut to the terminal.
+      if (!actionOn(action, settingsRef.current)) return false
       switch (action) {
         case 'tab.new':
-          openPane({ kind: 'local' }, 'tab')
+          newTab()
+          return true
+        case 'tab.moveLeft':
+        case 'tab.moveRight': {
+          const at = cur.tabs.findIndex((t) => t.id === cur.active)
+          // Stops at the ends (the reducer keeps `to` in range).
+          if (tab)
+            dispatch({ type: 'move', id: tab.id, to: at + (action === 'tab.moveLeft' ? -1 : 1) })
+          return true
+        }
+        case 'tab.detach':
+          if (tab) moveTab(tab.id, null)
           return true
         case 'pane.splitRight':
         case 'pane.splitDown': {
@@ -428,7 +660,7 @@ export function useWorkspace(
             from?.kind === 'local'
               ? { kind: 'local', shell: from.shell }
               : from?.kind === 'ssh'
-                ? { kind: 'ssh', spec: from.spec }
+                ? { kind: 'ssh', spec: from.spec, from: pane?.sessionId() ?? undefined }
                 : { kind: 'local' }
           const split = (startIn: string | null): void => {
             const newId = crypto.randomUUID()
@@ -511,6 +743,13 @@ export function useWorkspace(
         case 'term.scrollBottom':
           pane?.scrollToBottom()
           return true
+        case 'term.prevCommand':
+          return pane?.jumpCommand(-1) ?? true
+        case 'term.nextCommand':
+          return pane?.jumpCommand(1) ?? true
+        case 'term.selectOutput':
+          pane?.selectOutput()
+          return true
         case 'term.find':
           pane?.openSearch()
           return true
@@ -573,14 +812,18 @@ export function useWorkspace(
         case 'settings.open':
           uiRef.current.openSettings()
           return true
+        case 'settings.openFile':
+          void window.fuyplex
+            .openSettingsFile()
+            .catch((err: unknown) => console.error('open settings.json failed', err))
+          return true
         case 'term.findAll':
-          if (settingsRef.current.globalSearchEnabled) uiRef.current.openFindAll()
+          uiRef.current.openFindAll()
           return true
         case 'host.new':
           uiRef.current.newHost()
           return true
         case 'listener.open':
-          if (!settingsRef.current.listenerEnabled) return false
           uiRef.current.openListeners()
           return true
         case 'term.upgradeShell': {
@@ -592,7 +835,6 @@ export function useWorkspace(
           return true
         }
         case 'project.open': {
-          if (!settingsRef.current.projectModeEnabled) return false
           const cur = stateRef.current
           const open = cur.tabs.find((t) => specsRef.current.get(t.focused)?.kind === 'project')
           if (open) dispatch({ type: 'activate', id: open.id })
@@ -600,7 +842,6 @@ export function useWorkspace(
           return true
         }
         case 'timeline.open':
-          if (!settingsRef.current.commandTimeline) return false
           uiRef.current.openTimeline()
           return true
         case 'tunnels.open':
@@ -614,15 +855,12 @@ export function useWorkspace(
           void window.fuyplex.lockNow()
           return true
         case 'ai.ask':
-          if (!settingsRef.current.aiEnabled) return false
           uiRef.current.openAi()
           return true
         case 'evidence.add':
-          if (!settingsRef.current.projectModeEnabled) return false
           uiRef.current.addEvidence()
           return true
         case 'evidence.screenshot':
-          if (!settingsRef.current.projectModeEnabled) return false
           uiRef.current.addScreenshot()
           return true
         case 'logs.open': {
@@ -652,7 +890,7 @@ export function useWorkspace(
           return true
       }
     },
-    [openPane, zoom]
+    [openPane, newTab, zoom, moveTab]
   )
 
   const run = useCallback(
@@ -674,6 +912,11 @@ export function useWorkspace(
       )
         return
       const action = matchAction(bindingsRef.current, e)
+      // Ctrl+B is the prefix key of tmux and "page up" in vim and less.
+      if (normalizeChord(e) === 'ctrl+b' && (e.target as Element | null)?.closest?.('.xterm')) {
+        const tab = stateRef.current.tabs.find((t) => t.id === stateRef.current.active)
+        if (tab && handles.current.get(tab.focused)?.fullScreen()) return
+      }
       if (!action || !run(action, e.repeat)) return
       e.preventDefault()
       e.stopPropagation()
@@ -682,21 +925,60 @@ export function useWorkspace(
     return () => window.removeEventListener('keydown', onKey, true)
   }, [run])
 
-  const onPaneExit = useCallback((paneId: PaneId, code: number | null): void => {
-    if (code === ADMIN_DECLINED_EXIT) {
-      // UAC said no: the empty administrator tab goes and a notice says why.
-      dispatch({ type: 'closePane', paneId })
-      uiRef.current.toast('Administrator terminal cancelled')
-      return
-    }
-    if (code !== null) {
-      dispatch({ type: 'closePane', paneId })
-      return
-    }
-    const tab = stateRef.current.tabs.find((t) => leaves(t.root).includes(paneId))
-    if (tab && !tab.title.endsWith(DISCONNECTED))
-      dispatch({ type: 'rename', id: tab.id, title: tab.title + DISCONNECTED, by: 'status' })
+  const coverPane = useCallback((paneId: PaneId, host: { id: string; name: string }): void => {
+    const spec = specsRef.current.get(paneId)
+    if (spec?.kind !== 'local') return
+    const tab = stateRef.current.tabs.find((t) => t.root.kind === 'leaf' && t.root.id === paneId)
+    const over = { spec, title: tab && !tab.userTitle ? tab.title : null }
+    setSpecs((m) => new Map(m).set(paneId, { kind: 'ssh', spec: { hostId: host.id }, over }))
+    if (tab) dispatch({ type: 'rename', id: tab.id, title: host.name })
   }, [])
+
+  const uncoverPane = useCallback((paneId: PaneId): void => {
+    const spec = specsRef.current.get(paneId)
+    if (spec?.kind !== 'ssh' || !spec.over) return
+    const { spec: local, title } = spec.over
+    setSpecs((m) => new Map(m).set(paneId, local))
+    const tab = stateRef.current.tabs.find((t) => leaves(t.root).includes(paneId))
+    if (!tab) return
+    if (tab.title.endsWith(DISCONNECTED))
+      dispatch({
+        type: 'rename',
+        id: tab.id,
+        title: tab.title.slice(0, -DISCONNECTED.length),
+        by: 'status'
+      })
+    if (title !== null) dispatch({ type: 'rename', id: tab.id, title })
+  }, [])
+
+  const onBaseExit = useCallback((paneId: PaneId, code: number | null): void => {
+    if (code === null) return
+    setSpecs((m) => {
+      const spec = m.get(paneId)
+      return spec?.kind === 'ssh' && spec.over ? new Map(m).set(paneId, { ...spec, over: null }) : m
+    })
+  }, [])
+
+  const onPaneExit = useCallback(
+    (paneId: PaneId, code: number | null): void => {
+      if (code === ADMIN_DECLINED_EXIT) {
+        // UAC said no: the empty administrator tab goes and a notice says why.
+        dispatch({ type: 'closePane', paneId })
+        uiRef.current.toast('Administrator terminal cancelled')
+        return
+      }
+      if (code !== null) {
+        const spec = specsRef.current.get(paneId)
+        if (spec?.kind === 'ssh' && spec.over) uncoverPane(paneId)
+        else dispatch({ type: 'closePane', paneId })
+        return
+      }
+      const tab = stateRef.current.tabs.find((t) => leaves(t.root).includes(paneId))
+      if (tab && !tab.title.endsWith(DISCONNECTED))
+        dispatch({ type: 'rename', id: tab.id, title: tab.title + DISCONNECTED, by: 'status' })
+    },
+    [uncoverPane]
+  )
 
   const onPaneReconnect = useCallback((paneId: PaneId): void => {
     const tab = stateRef.current.tabs.find((t) => leaves(t.root).includes(paneId))
@@ -765,10 +1047,26 @@ export function useWorkspace(
     return () => window.removeEventListener('focus', clear)
   }, [state.active])
 
-  const setHandle = useCallback((id: PaneId, h: PaneHandle | null): void => {
-    if (h) handles.current.set(id, h)
-    else handles.current.delete(id)
+  const setLayer = useCallback((id: PaneId, layer: 0 | 1, h: PaneHandle | null): void => {
+    const l = layers.current.get(id) ?? [null, null]
+    l[layer] = h
+    const top = l[1] ?? l[0]
+    if (top) {
+      layers.current.set(id, l)
+      handles.current.set(id, top)
+    } else {
+      layers.current.delete(id)
+      handles.current.delete(id)
+    }
   }, [])
+  const setHandle = useCallback(
+    (id: PaneId, h: PaneHandle | null): void => setLayer(id, 0, h),
+    [setLayer]
+  )
+  const setOverHandle = useCallback(
+    (id: PaneId, h: PaneHandle | null): void => setLayer(id, 1, h),
+    [setLayer]
+  )
 
   const startRename = useCallback((tabId: string): void => {
     renamingRef.current = tabId
@@ -806,6 +1104,8 @@ export function useWorkspace(
       return (tab && handles.current.get(tab.focused)) || null
     }, []),
     runAction,
+    moveTab,
+    openHosts,
     snapshot,
     layoutSnapshot,
     openSnapshot,
@@ -821,9 +1121,13 @@ export function useWorkspace(
     dispatch,
     openPane,
     onPaneExit,
+    coverPane,
+    uncoverPane,
+    onBaseExit,
     onPaneReconnect,
     onPaneShell,
     setHandle,
+    setOverHandle,
     renaming,
     startRename,
     finishRename

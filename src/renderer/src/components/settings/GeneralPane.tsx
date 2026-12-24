@@ -4,6 +4,7 @@ import type { ShellInfo } from '../../../../shared/types'
 import RiskBadge from '../RiskBadge'
 import { riskText, type RiskFields } from './risks'
 import type { Draft } from './draft'
+import { MAX_NOTIFY_SECONDS, MIN_NOTIFY_SECONDS } from '../../../../shared/features'
 import {
   LOG_RETENTIONS,
   MAX_RETENTION_DAYS,
@@ -12,7 +13,9 @@ import {
   type LogRetention
 } from '../../../../shared/logs'
 import { ComboBox } from '../ComboBox'
+import { HighlightRules } from './HighlightRules'
 import { Section } from './Section'
+import { Toggle } from './Toggle'
 import { onCount } from './summary'
 
 interface Props {
@@ -32,6 +35,7 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
   useEffect(() => {
     void window.fuyplex.listShells().then(setShells, () => setShells([]))
   }, [])
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => onChange({ ...draft, [k]: v })
   return (
     <div>
       <h2 className="pane-title">General</h2>
@@ -64,6 +68,22 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
         pane it came from.
       </p>
       <p className="hint">Open a group to see and change its settings.</p>
+      <Section title="When Fuyplex starts">
+        <Toggle
+          checked={draft.restoreSession}
+          label="Restore tabs, splits, connections and folders on start"
+          hint="SSH tabs reconnect (asking for passwords that are not saved)."
+          onChange={(v) => set('restoreSession', v)}
+        />
+        {draft.restoreSession && (
+          <Toggle
+            checked={draft.restoreHistory}
+            label="Bring back what the terminals showed"
+            hint="The last 1000 lines per terminal, stored encrypted on this computer. Off deletes them."
+            onChange={(v) => set('restoreHistory', v)}
+          />
+        )}
+      </Section>
       <Section
         title="Pasting and safety"
         summary={onCount([draft.pasteWarning, draft.productionGuard])}
@@ -75,7 +95,8 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
             checked={draft.pasteWarning}
             onChange={(e) => onChange({ ...draft, pasteWarning: e.target.checked })}
           />
-          Ask before pasting text with several lines (each line would run as a command)
+          Ask before pasting text with several lines (each would run as a command) or a risky
+          command
           <Risky k="pasteWarning" draft={draft} />
         </label>
         <label className="check">
@@ -89,8 +110,67 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
         </label>
       </Section>
       <Section
+        title="Opening hosts"
+        summary={draft.hostOpenIn === 'tab' ? 'New tab' : 'In the current tab'}
+      >
+        <label>
+          Open a host in
+          <select
+            className="field"
+            value={draft.hostOpenIn}
+            onChange={(e) =>
+              onChange({ ...draft, hostOpenIn: e.target.value === 'split' ? 'split' : 'tab' })
+            }
+          >
+            <option value="tab">A new tab</option>
+            <option value="split">The current tab, as a new pane</option>
+          </select>
+        </label>
+        <p className="hint">
+          For the quick connect window, the hosts sidebar and host shortcuts. Hold Ctrl (Ctrl+Enter,
+          Ctrl+double-click) to do the other one.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.savedHostCommand}
+            onChange={(e) => onChange({ ...draft, savedHostCommand: e.target.checked })}
+          />
+          Connect saved hosts with the ssh command
+        </label>
+        <p className="hint">
+          Typed in a local terminal, ssh and the name of a saved host connects in that pane with the
+          saved sign-in. exit brings the local terminal back. With options or user@ the normal ssh
+          command runs.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.cleanLogin}
+            onChange={(e) => onChange({ ...draft, cleanLogin: e.target.checked })}
+          />
+          Go straight to a clean prompt
+        </label>
+        <p className="hint">
+          SSH logins, splits and automatic root start on an empty screen. The server&apos;s welcome
+          text and the security report are left out; errors, questions and a weak security grade are
+          still shown.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.newTabSameFolder}
+            onChange={(e) => onChange({ ...draft, newTabSameFolder: e.target.checked })}
+          />
+          Open new tabs in the same folder
+        </label>
+        <p className="hint">
+          A new tab starts where the terminal in front is, when both run the same shell.
+        </p>
+      </Section>
+      <Section
         title="Copying and links"
-        summary={onCount([draft.copyOnSelect, draft.clickableLinks])}
+        summary={onCount([draft.copyOnSelect, draft.clickableLinks, draft.osc52Enabled])}
       >
         <label className="check">
           <input
@@ -108,10 +188,17 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
           />
           Ctrl+click opens web addresses and links in the browser (http and https only)
         </label>
+        <Toggle
+          checked={draft.osc52Enabled}
+          managed={managed('osc52Enabled')}
+          label="Let programs in the terminal set the clipboard (OSC 52: tmux, vim, agents over SSH)"
+          hint="Write-only; a server can never read your clipboard. Turn off if you do not trust the servers you use."
+          onChange={(v) => set('osc52Enabled', v)}
+        />
       </Section>
       <Section
         title="Notifications"
-        summary={onCount([draft.notifications, draft.attentionBadges])}
+        summary={onCount([draft.notifications, draft.attentionBadges, draft.commandNotify])}
       >
         <label className="check">
           <input
@@ -130,7 +217,34 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
           />
           Mark a tab when it rings the bell or sends a notification while you are elsewhere
         </label>
+        <Toggle
+          checked={draft.commandNotify}
+          label="Notify when a long command finishes while Fuyplex is in the background"
+          hint="PowerShell, Command Prompt, Git Bash and WSL; SSH servers that send OSC 7 or OSC 133."
+          onChange={(v) => set('commandNotify', v)}
+        />
+        {draft.commandNotify && (
+          <label>
+            Commands longer than (seconds)
+            <input
+              className="field"
+              type="number"
+              min={MIN_NOTIFY_SECONDS}
+              max={MAX_NOTIFY_SECONDS}
+              value={Number.isNaN(draft.commandNotifySeconds) ? '' : draft.commandNotifySeconds}
+              onChange={(e) => set('commandNotifySeconds', e.target.valueAsNumber)}
+            />
+          </label>
+        )}
       </Section>
+      {draft.highlightEnabled && (
+        <Section
+          title="Highlighting rules"
+          summary={`${draft.highlightRules.length} rule${draft.highlightRules.length === 1 ? '' : 's'}`}
+        >
+          <HighlightRules rules={draft.highlightRules} onChange={(r) => set('highlightRules', r)} />
+        </Section>
+      )}
       <Section
         title="Session logs"
         summary={draft.sessionLogging ? 'Recording' : 'Off'}
@@ -246,7 +360,9 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
           draft.confirmClose,
           draft.inlineImages,
           draft.gpuAcceleration,
-          draft.errorReports
+          draft.errorReports,
+          draft.shellTelemetryOff,
+          draft.caseInsensitiveCd
         ])}
       >
         <label className="check">
@@ -281,6 +397,19 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
           />
           Keep a local error report when something goes wrong (never sent; Settings &gt; About)
         </label>
+        <Toggle
+          checked={draft.shellTelemetryOff}
+          managed={managed('shellTelemetryOff')}
+          label="Stop shells from calling home (PowerShell and .NET telemetry, PowerShell update check)"
+          hint="Sets the documented opt-out variables in terminals Fuyplex opens. Without them PowerShell 7 contacts Microsoft on every start."
+          onChange={(v) => set('shellTelemetryOff', v)}
+        />
+        <Toggle
+          checked={draft.caseInsensitiveCd}
+          label="Ignore letter case in bash: Tab completion and cd (cd desktop → Desktop)"
+          hint="Git Bash, WSL, MSYS2 and Cygwin. An exact name always wins; cd only switches when exactly one folder matches. PowerShell and cmd already ignore case. New terminals only."
+          onChange={(v) => set('caseInsensitiveCd', v)}
+        />
       </Section>
     </div>
   )

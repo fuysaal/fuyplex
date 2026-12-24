@@ -29,18 +29,31 @@ export class LockManager {
   private hello = false
   /** The Windows Hello check has answered. */
   private helloKnown = false
+  private helloCheck: Promise<void> | null = null
   private failures = 0
   private blockedUntil = 0
 
   constructor(private readonly d: LockDeps) {
     this.locked = this.active()
-    void d.helloAvailable().then((v) => {
+    this.needHello()
+  }
+
+  /** Looks Windows Hello up once (it starts PowerShell, so only when it matters). */
+  async checkHello(): Promise<LockState> {
+    this.helloCheck ??= this.d.helloAvailable().then((v) => {
       this.hello = v
       this.helloKnown = true
       // No way to unlock (no Hello, no master password): never keep the app shut.
       if (this.locked && !this.canUnlock()) this.opened()
       else this.emit()
     })
+    await this.helloCheck
+    return this.state()
+  }
+
+  /** The lock is on and Windows Hello is what would open it. */
+  private needHello(): void {
+    if (this.d.settings().lockEnabled && !this.d.vault.enabled) void this.checkHello()
   }
 
   /** A lock is configured: the setting is on, or a master password exists. */
@@ -59,6 +72,7 @@ export class LockManager {
       method: master ? 'password' : this.hello ? 'hello' : 'none',
       masterEnabled: master,
       helloAvailable: this.hello,
+      helloKnown: this.helloKnown,
       failures: this.failures
     }
   }
@@ -76,6 +90,7 @@ export class LockManager {
   lock(): boolean {
     if (!this.active() || !this.canUnlock()) return false
     this.d.vault.lock()
+    this.needHello()
     if (!this.locked) {
       this.locked = true
       this.emit()
@@ -123,6 +138,7 @@ export class LockManager {
    * unlocked: nothing to do. Switched on: stays open until the next lock.
    */
   settingsChanged(): void {
+    this.needHello()
     if (this.locked && !this.active()) this.opened()
     else this.emit()
   }
@@ -145,5 +161,7 @@ export const OPEN_WHILE_LOCKED = new Set([
   'window:getFullscreen',
   // Fire-and-forget: terminal size follows the window; the layout file holds no secrets.
   'session:resize',
+  // Only a count: without it a busy terminal would stay paused after unlocking.
+  'session:shown',
   'layout:sessionSave'
 ])

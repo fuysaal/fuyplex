@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import Dialog from './Dialog'
 import type { TunnelInfo } from '../../../shared/tunnel'
+import { pollVisible } from '../pollVisible'
 
 const KIND: Record<TunnelInfo['type'], string> = { L: 'Local -L', R: 'Remote -R', D: 'SOCKS -D' }
 
@@ -23,9 +24,7 @@ export default function TunnelsDialog({
   useEffect(() => {
     if (!active) return
     const load = (): void => void window.fuyplex.tunnelsList().then(setList, () => setList([]))
-    load()
-    const t = setInterval(load, 1500)
-    return () => clearInterval(t)
+    return pollVisible(load, 1500)
   }, [active])
 
   return (

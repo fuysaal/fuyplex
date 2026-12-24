@@ -9,7 +9,7 @@ import {
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { utils } from 'ssh2'
+import { ed25519Pair } from '../helpers/ed25519'
 import { startSftpServer, type SftpTestServer } from '../helpers/sftpServer'
 import { waitForShell } from '../helpers/shellReady'
 
@@ -48,7 +48,7 @@ test.beforeAll(async () => {
     root: path.join(tmp, 'remote'),
     user: 'carol',
     password: 'pw-carol',
-    hostKey: utils.generateKeyPairSync('ed25519').private
+    hostKey: ed25519Pair().private
   })
   fs.writeFileSync(path.join(tmp, 'remote', 'home', 'notes.txt'), 'hello')
   app = await electron.launch({

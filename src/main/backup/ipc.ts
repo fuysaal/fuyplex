@@ -16,7 +16,7 @@ import {
 } from '../../shared/backup'
 import { loadKeybindings, loadSettings } from '../store/settings'
 import { writeJsonAtomic } from '../store/jsonFile'
-import { isKnownShell } from '../sessions/pty'
+import { installedShells, isImportableShell } from '../sessions/pty'
 import { applyGlobalHotkey } from '../globalHotkey'
 import type { HostStore } from '../store/hosts'
 import type { SnippetStore } from '../store/snippets'
@@ -66,6 +66,7 @@ interface Deps {
   knownHosts: KnownHosts
   /** Runs after settings were written (log pruning, global hotkey). */
   afterSettings(): void
+  lastWindow(): BrowserWindow | null
 }
 
 const isObj = (p: unknown): p is Record<string, unknown> => typeof p === 'object' && p !== null
@@ -246,6 +247,7 @@ export function registerBackupIpc(d: Deps): void {
           hosts,
           groups: d.hosts.listGroups(),
           secret: (id) => d.hosts.getSecret(id),
+          rootSecret: (id) => d.hosts.getRootSecret(id),
           settings: loadSettings(userData()),
           keybindings: loadKeybindings(userData()),
           snippets: d.snippets.list(),
@@ -393,8 +395,10 @@ export function registerBackupIpc(d: Deps): void {
     return preview(keep(pend), pend, d.hosts.list(), { home, exists: (f) => fs.existsSync(f) })
   })
 
-  ipcMain.handle(IPC.backupApply, (_e, p: unknown): ImportResult => {
+  ipcMain.handle(IPC.backupApply, async (_e, p: unknown): Promise<ImportResult> => {
     if (!isObj(p) || typeof p.token !== 'string') throw new Error('INVALID_ARGS')
+    // Looked up first: from here to the end nothing else may run in between.
+    const shells = await installedShells(true)
     const r = p as unknown as ImportRequest
     const entry = pending.get(r.token)
     if (!entry) throw new Error('IMPORT_EXPIRED')
@@ -427,12 +431,15 @@ export function registerBackupIpc(d: Deps): void {
         const next = mergeSettings(
           cur,
           imported,
-          { shell: (s) => isKnownShell(s), file: (f) => fs.existsSync(f) },
+          {
+            shell: (s) => isImportableShell(s, cur.shell, shells),
+            file: (f) => fs.existsSync(f)
+          },
           warn
         )
         if (JSON.stringify(next) === JSON.stringify(cur)) return false
         writeJsonAtomic(path.join(userData(), 'settings.json'), next)
-        applyGlobalHotkey(next, () => BrowserWindow.getAllWindows()[0] ?? null)
+        applyGlobalHotkey(next, d.lastWindow)
         d.afterSettings()
         return true
       },

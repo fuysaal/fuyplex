@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 
@@ -14,4 +15,26 @@ test('no platform section of electron-builder.yml sets its own files list', () =
 test('the Pageant helper is unpacked from the archive', () => {
   const yml = fs.readFileSync(path.resolve('electron-builder.yml'), 'utf8')
   expect(yml).toMatch(/asarUnpack:[\s\S]*- node_modules\/ssh2\/util\/pagent\.exe/)
+})
+
+// SentinelOne quarantined 0.9.6 (2026-12): unused programs stay out of the package.
+test('programs Fuyplex never runs are not packaged', () => {
+  const yml = fs.readFileSync(path.resolve('electron-builder.yml'), 'utf8')
+  for (const dir of ['third_party', 'build/Release/conpty', 'prebuilds/*/conpty']) {
+    expect(yml).toContain(`- '!node_modules/node-pty/${dir}/**'`)
+  }
+  expect(yml).toMatch(/^nsis:\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+packElevateHelper: false/m)
+})
+
+test('the portable package leaves out elevate.exe too', async () => {
+  const hook = createRequire(import.meta.url)(path.resolve('scripts/after-pack.cjs')) as {
+    default: (context: unknown) => Promise<void>
+  }
+  const targets = [
+    { name: 'nsis', options: {} },
+    { name: 'portable', options: {} }
+  ]
+  await hook.default({ electronPlatformName: 'win32', targets })
+  expect(targets[1].options).toEqual({ packElevateHelper: false })
+  expect(targets[0].options).toEqual({})
 })

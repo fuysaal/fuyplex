@@ -288,6 +288,8 @@ export function createProgramSession(opts: {
     write: (d) => safe(() => pty.write(d)),
     resize: (c, r) => safe(() => pty.resize(c, r)),
     close: () => safe(() => pty.kill()),
+    pause: () => safe(() => pty.pause()),
+    resume: () => safe(() => pty.resume()),
     onData: (cb) => {
       pty.onData(cb)
     },

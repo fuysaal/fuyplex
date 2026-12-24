@@ -1,12 +1,18 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import {
   createPtySession,
   detectShells,
+  endOnce,
+  isImportableShell,
   isShellResolvable,
+  remembered,
+  RunningPtys,
+  withAnswers,
   resolveShell,
   which,
   programPath
 } from '../../src/main/sessions/pty'
+import type { ShellInfo } from '../../src/shared/types'
 import { wslReady } from '../helpers/wsl'
 
 test.runIf(process.platform === 'win32')(
@@ -274,8 +280,7 @@ describe.runIf(process.platform === 'win32')('which / resolveShell with PATHEXT'
       kind: 'powershell',
       prelude: 'Enter-X'
     })
-    const script = Buffer.from(r.args[2], 'base64').toString('utf16le')
-    expect(script.startsWith('Enter-X; ')).toBe(true)
+    expect(r.args[2].startsWith('Enter-X; ')).toBe(true)
     expect(
       shellIntegration('C:\\msys64\\usr\\bin\\bash.exe', {}, null, { kind: 'bash' }).env
     ).toHaveProperty('PROMPT_COMMAND')
@@ -283,8 +288,10 @@ describe.runIf(process.platform === 'win32')('which / resolveShell with PATHEXT'
 })
 
 const decode = (args: string[]): string => {
-  expect(args.slice(0, 2)).toEqual(['-NoExit', '-EncodedCommand'])
-  return Buffer.from(args[2], 'base64').toString('utf16le')
+  // Readable, never encoded: security software distrusts an encoded command.
+  expect(args.slice(0, 2)).toEqual(['-NoExit', '-Command'])
+  expect(args).toHaveLength(3)
+  return args[2]
 }
 
 describe('shellIntegration', () => {
@@ -416,5 +423,133 @@ describe('programPath', () => {
     expect(programPath('D:\\a\\b.exe', env, on(), true)).toBe('D:\\a\\b.exe')
     expect(programPath('nope.exe', env, on('.\\nope.exe', 'nope.exe'), true)).toBe('nope.exe')
     expect(programPath('bash', env, on(), false)).toBe('bash')
+  })
+})
+
+describe('looking for shells without holding up the app', () => {
+  test('helpers run side by side and their answers reach the second pass', async () => {
+    const asked: string[] = []
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const result = withAnswers(
+      (run) => [run('a.exe', ['1']), run('b.exe', [])],
+      async (exe) => {
+        asked.push(exe)
+        await gate
+        return exe === 'a.exe' ? 'A' : null
+      }
+    )
+    expect(asked).toEqual(['a.exe', 'b.exe'])
+    release()
+    expect(await result).toEqual(['A', null])
+    expect(asked).toHaveLength(2)
+  })
+
+  test('nothing to ask: one pass is enough', async () => {
+    const find = vi.fn(() => 'x')
+    expect(await withAnswers(find, async () => null)).toBe('x')
+    expect(find).toHaveBeenCalledTimes(1)
+  })
+
+  test('callers share one search; an old list is given at once and renewed behind it', async () => {
+    let n = 0
+    let t = 0
+    const make = vi.fn(async () => ++n)
+    const list = remembered(make, 100, () => t)
+    expect(await Promise.all([list(), list()])).toEqual([1, 1])
+    expect(make).toHaveBeenCalledTimes(1)
+    t = 100
+    expect(await list()).toBe(1)
+    expect(make).toHaveBeenCalledTimes(2)
+    await Promise.resolve()
+    expect(await list()).toBe(2)
+    expect(await list(true)).toBe(3)
+    expect(make).toHaveBeenCalledTimes(3)
+  })
+
+  test('a failed search is not remembered', async () => {
+    const make = vi.fn().mockRejectedValueOnce(new Error('no')).mockResolvedValue('ok')
+    const list = remembered(make, 100, () => 0)
+    await expect(list()).rejects.toThrow('no')
+    expect(await list()).toBe('ok')
+  })
+})
+
+describe('a shell named by an imported file', () => {
+  const shells = [{ id: 'pwsh', value: 'C:\\PS\\pwsh.exe', label: 'PowerShell' }] as ShellInfo[]
+  test('one found here or already chosen is taken', () => {
+    expect(isImportableShell('pwsh', null, shells)).toBe(true)
+    expect(isImportableShell('C:\\PS\\pwsh.exe', null, shells)).toBe(true)
+    expect(isImportableShell('D:\\my\\sh.exe', 'D:\\my\\sh.exe', shells)).toBe(true)
+  })
+  test('any other program is not, even one that exists', () => {
+    expect(isImportableShell(process.execPath, null, shells)).toBe(false)
+    expect(isImportableShell('\\\\evil\\s\\x.exe', 'pwsh', shells)).toBe(false)
+  })
+})
+
+describe('endOnce', () => {
+  test('a console is freed once, and never resized after that', () => {
+    const kill = vi.fn()
+    const resize = vi.fn()
+    const pty = endOnce({ kill, resize })
+    pty.resize(90, 30)
+    pty.kill()
+    pty.kill()
+    pty.resize(100, 40)
+    expect(kill).toHaveBeenCalledTimes(1)
+    expect(resize.mock.calls).toEqual([[90, 30]])
+  })
+
+  // Without the guard this ends the whole test process (heap corruption, 0xc0000374).
+  test.runIf(process.platform === 'win32')(
+    'a real PowerShell survives being closed twice in a row',
+    async () => {
+      const s = createPtySession({ shell: 'powershell.exe', cols: 80, rows: 24 })
+      const exited = new Promise<void>((r) => s.onExit(() => r()))
+      await new Promise<void>((r) => s.onData(() => r()))
+      await new Promise((r) => setTimeout(r, 1000))
+      s.close()
+      s.close()
+      s.resize(100, 40)
+      await exited
+    },
+    30000
+  )
+})
+
+describe('RunningPtys', () => {
+  const fake = (): { onExit: (f: () => void) => { dispose(): void }; exit: () => void } => {
+    let tell = (): void => {}
+    return {
+      onExit: (f) => {
+        tell = f
+        return { dispose: () => {} }
+      },
+      exit: () => tell()
+    }
+  }
+
+  test('waits for the last program, not the first', async () => {
+    const r = new RunningPtys()
+    const [a, b] = [fake(), fake()]
+    r.add(a as never)
+    r.add(b as never)
+    let done = false
+    const ended = r.ended(60000).then(() => (done = true))
+    a.exit()
+    await new Promise((f) => setTimeout(f, 20))
+    expect([done, r.count]).toEqual([false, 1])
+    b.exit()
+    await ended
+    expect(r.count).toBe(0)
+  })
+
+  test('nothing running: no wait; a program that never ends: only up to the limit', async () => {
+    const r = new RunningPtys()
+    await r.ended(60000)
+    r.add(fake() as never)
+    await r.ended(20)
+    expect(r.count).toBe(1)
   })
 })

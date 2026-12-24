@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Evidence, Project, ProjectInput } from '../../../shared/project'
 import { isScopeEntry } from '../../../shared/scope'
 import { SEVERITIES, type Severity } from '../../../shared/project'
+import { pollVisible } from '../pollVisible'
 
 interface Props {
   focused: boolean
@@ -142,11 +143,10 @@ export default function ProjectPane({ focused, onFocus, onChanged }: Props): Rea
   // Evidence is added from terminal tabs: refresh while this tab is shown.
   useEffect(() => {
     if (!sel) return
-    const t = setInterval(() => {
-      if (document.visibilityState === 'visible')
-        void window.fuyplex.listEvidence(sel).then(setEvidence, () => {})
-    }, 3000)
-    return () => clearInterval(t)
+    return pollVisible(
+      () => void window.fuyplex.listEvidence(sel).then(setEvidence, () => {}),
+      3000
+    )
   }, [sel])
 
   const scope = scopeText

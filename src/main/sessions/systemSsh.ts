@@ -9,8 +9,12 @@
  * and cmd.exe cuts an argument at its first line break: ssh's multi-line host-key
  * question would arrive cut. So SFTP never asks about host keys: Fuyplex checks the
  * key itself first (trustForOpenSsh) and ssh.exe runs with StrictHostKeyChecking=yes.
+ *
+ * SECURITY: cmd.exe also runs what follows a `"` and `&` in that question. Text written by
+ * a server must never reach the helper: keyboard-interactive is off wherever askpass
+ * answers (askpass.sshconfig), and an ssh inside a ProxyCommand gets no askpass.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -38,82 +42,34 @@ export interface SystemSshTarget {
 }
 
 /**
- * ssh.exe has no SOCKS or HTTP client, only ProxyCommand: this small Node script is
+ * ssh.exe has no SOCKS or HTTP client, only ProxyCommand: resources/helpers/proxy.cjs is
  * that command. It connects through the proxy to %h:%p and then carries ssh's
  * stdin/stdout. Started as Fuyplex's own executable in Node mode (ELECTRON_RUN_AS_NODE).
  */
-export const PROXY_HELPER_JS = `'use strict'
-const net = require('net')
-const [type, proxyHost, proxyPort, host, port] = process.argv.slice(2)
-const fail = (m) => { process.stderr.write('Fuyplex proxy: ' + m + '\\n'); process.exit(1) }
-const s = net.connect(Number(proxyPort), proxyHost)
-s.setTimeout(20000, () => fail('the proxy did not answer'))
-s.on('error', (e) => fail('cannot reach the proxy ' + proxyHost + ':' + proxyPort + ' (' + e.code + ')'))
-let buf = Buffer.alloc(0)
-let stage = 0
-const target = host.includes(':') ? '[' + host + ']:' + port : host + ':' + port
-const ready = (rest) => {
-  s.removeListener('data', onData)
-  s.setTimeout(0)
-  if (rest.length) process.stdout.write(rest)
-  process.stdin.pipe(s)
-  s.pipe(process.stdout)
-  s.on('end', () => process.exit(0))
-  s.on('close', () => process.exit(0))
-  process.stdin.on('end', () => s.end())
-}
-const onData = (d) => {
-  buf = Buffer.concat([buf, d])
-  if (type === 'http') {
-    const i = buf.indexOf('\\r\\n\\r\\n')
-    if (i < 0) return
-    const m = /^HTTP\\/1\\.[01] (\\d{3})/.exec(buf.subarray(0, i).toString('latin1'))
-    if (!m || m[1] !== '200') fail(m && m[1] === '407' ? 'the HTTP proxy wants a login' : 'the HTTP proxy answered ' + (m ? m[1] : 'something unexpected'))
-    return ready(buf.subarray(i + 4))
-  }
-  if (stage === 0) {
-    if (buf.length < 2) return
-    if (buf[0] !== 5 || buf[1] !== 0) fail('the SOCKS proxy wants a login')
-    buf = buf.subarray(2)
-    stage = 1
-    const name = Buffer.from(host, 'utf8')
-    s.write(Buffer.concat([Buffer.from([5, 1, 0, 3, name.length]), name, Buffer.from([Number(port) >> 8, Number(port) & 255])]))
-  }
-  if (buf.length < 5) return
-  const len = buf[3] === 1 ? 4 : buf[3] === 4 ? 16 : buf[3] === 3 ? 1 + buf[4] : -1
-  if (len < 0) fail('the SOCKS proxy sent something unexpected')
-  if (buf.length < 4 + len + 2) return
-  if (buf[1] !== 0) fail('the SOCKS proxy refused (code ' + buf[1] + ')')
-  ready(buf.subarray(4 + len + 2))
-}
-s.on('data', onData)
-s.on('connect', () => {
-  if (type === 'http') s.write('CONNECT ' + target + ' HTTP/1.1\\r\\nHost: ' + target + '\\r\\nUser-Agent: Fuyplex\\r\\n\\r\\n')
-  else s.write(Buffer.from([5, 1, 0]))
-})
-`
-
-/** Where the proxy helper is and what runs it; written on first use. */
 export interface ProxyHelper {
   node: string
   script: string
 }
 
-export function writeProxyHelper(dir: string, node: string = process.execPath): ProxyHelper {
-  fs.mkdirSync(dir, { recursive: true })
-  const script = path.join(dir, 'proxy.js')
-  fs.writeFileSync(script, PROXY_HELPER_JS)
-  return { node, script }
+/** `dir`: the shipped helpers; no script is ever written while Fuyplex runs. */
+export function proxyHelper(dir: string, node: string = process.execPath): ProxyHelper {
+  return { node, script: path.join(dir, 'proxy.cjs') }
 }
 
 /** Environment ssh.exe needs so the helper runs as Node, not as a second Fuyplex. */
 export const PROXY_HELPER_ENV = { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' }
 
-/** A value ssh would take as an option, or that breaks a -J list. */
-const unsafe = (v: string): boolean => v.startsWith('-') || /[\s,\0]/.test(v)
+/**
+ * A value ssh would take as an option, that breaks a -J list, or that cmd.exe would read
+ * as more than a name (ssh repeats user and host in the question askpass.cmd gets).
+ */
+const unsafe = (v: string): boolean => v.startsWith('-') || /[\s,\0"&|<>^]/.test(v)
+
+/** A server name: also nothing /bin/sh would run, as it may end up in a ProxyCommand. */
+const unsafeHost = (v: string): boolean => unsafe(v) || /[$`'();{}*?!#~\\]/.test(v)
 
 function hop(t: SystemSshTarget): string {
-  if (unsafe(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
+  if (unsafeHost(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
   const host = t.host.includes(':') ? `[${t.host}]` : t.host
   return `${t.username ? t.username + '@' : ''}${host}:${t.port}`
 }
@@ -135,7 +91,7 @@ export function systemSshArgs(
   startIn?: string,
   helper?: ProxyHelper | null
 ): string[] {
-  if (unsafe(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
+  if (unsafeHost(t.host) || unsafe(t.username)) throw new Error('INVALID_ARGS')
   if (t.port < 1 || t.port > 65535 || !Number.isInteger(t.port)) throw new Error('INVALID_ARGS')
   const a: string[] = ['-p', String(t.port)]
   if (t.username) a.push('-l', t.username)
@@ -162,7 +118,7 @@ export function systemSshArgs(
     a.push('-o', `ProxyCommand=${t.proxy.command}`)
   } else if (t.proxy) {
     if (!helper) throw new Error('PROXY_UNSUPPORTED')
-    if (unsafe(t.proxy.host)) throw new Error('INVALID_ARGS')
+    if (unsafeHost(t.proxy.host)) throw new Error('INVALID_ARGS')
     const q = (v: string): string => `"${v}"`
     a.push(
       '-o',
@@ -217,12 +173,14 @@ export function createSystemSshSession(opts: {
   openSftp?: () => Promise<SFTPWrapper>
   /** More environment for ssh.exe (the proxy helper's). */
   env?: Record<string, string>
+  /** Folder ssh.exe starts in; the home folder unless askpass needs its own. */
+  cwd?: string
 }): Session {
   const pty = opts.pty.spawn(opts.ssh, opts.args, {
     name: 'xterm-256color',
     cols: opts.cols,
     rows: opts.rows,
-    cwd: os.homedir(),
+    cwd: opts.cwd ?? os.homedir(),
     env: {
       ...process.env,
       ...opts.env,
@@ -251,6 +209,20 @@ export function createSystemSshSession(opts: {
         pty.kill()
       } catch {
         /* already exited */
+      }
+    },
+    pause: () => {
+      try {
+        pty.pause()
+      } catch {
+        /* pty already gone */
+      }
+    },
+    resume: () => {
+      try {
+        pty.resume()
+      } catch {
+        /* pty already gone */
       }
     },
     onData: (cb) => {
@@ -290,35 +262,69 @@ export function classifyAskpass(q: AskpassQuestion): AskpassKind {
 /** Questions one ssh.exe may ask before it is refused: a loop must never ask forever. */
 export const MAX_ASKPASS_QUESTIONS = 6
 
-/** The helper ssh.exe starts; its own Fuyplex (as Node) asks the app over the pipe. */
-const HELPER_JS = `'use strict'
-const net = require('net')
-const prompt = process.argv.slice(2).join(' ')
-// "none": only a notice (touch your security key); nothing to answer.
-if (process.env.SSH_ASKPASS_PROMPT === 'none') process.exit(0)
-const s = net.connect(process.env.FUYPLEX_ASKPASS_PIPE, () => {
-  s.write(JSON.stringify({
-    token: process.env.FUYPLEX_ASKPASS_TOKEN,
-    prompt,
-    confirm: process.env.SSH_ASKPASS_PROMPT === 'confirm'
-  }) + '\\n')
-})
-let buf = ''
-s.on('data', (d) => (buf += d))
-s.on('end', () => {
-  try {
-    const r = JSON.parse(buf)
-    if (r && r.ok === true && typeof r.value === 'string') {
-      process.stdout.write(r.value + '\\n')
-      process.exit(0)
-    }
-  } catch {}
-  process.exit(1)
-})
-s.on('error', () => process.exit(1))
-`
-
 export type AskpassAnswer = (q: AskpassQuestion) => Promise<string | null>
+
+/**
+ * How ssh.exe finds askpass.cmd. It cannot start a program whose full path holds letters
+ * outside ASCII (a user name with ş), so there it gets the bare name and looks in PATH.
+ */
+export function askpassCommand(
+  dir: string,
+  env: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const file = path.join(dir, 'askpass.cmd')
+  if (/^[\x20-\x7e]*$/.test(file)) return { SSH_ASKPASS: file }
+  // Windows spells it "Path"; a second spelling would leave two of them.
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+  return { SSH_ASKPASS: 'askpass.cmd', [key]: dir + path.delimiter + (env[key] ?? '') }
+}
+
+/** ssh.exe options wherever askpass answers; -F is relative to the helpers (`cwd`). */
+export const ASKPASS_ARGS = ['-F', 'askpass.sshconfig', '-o', 'KbdInteractiveAuthentication=no']
+
+/**
+ * An ssh inside a ProxyCommand reads its own config, so its server could still write the
+ * question askpass.cmd gets: every ProxyCommand is started without askpass, also one that
+ * does not name ssh (it may be a script that runs it). That ssh then logs in with a key or
+ * the agent only. NUL cannot be started, so a question fails at once instead of waiting in
+ * a hidden console. Fuyplex's own proxy helper (`own`) asks nothing and stays as it is.
+ */
+export function proxyWithoutAskpass(
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+  own?: ProxyHelper
+): string {
+  if (own && command.startsWith(`"${own.node}" "${own.script}" `)) return command
+  const cmd = path.win32.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe')
+  // cmd.exe takes a / in the program's path for an option.
+  const run = command.trim().replace(/^("[^"]*"|\S+)/, (m) => m.replace(/\//g, '\\'))
+  return `${cmd} /d /c set "SSH_ASKPASS=NUL" & set "FUYPLEX_ASKPASS_TOKEN=" & set "FUYPLEX_ASKPASS_PIPE=" & ${run}`
+}
+
+/**
+ * `args` for an ssh.exe that askpass answers. The ProxyCommand ssh would use, from the
+ * host or from the user's ssh config, is looked up with `ssh -G` and made safe.
+ */
+export async function withoutProxyAskpass(
+  ssh: string,
+  args: string[],
+  cwd: string
+): Promise<string[]> {
+  const out = await new Promise<string>((resolve, reject) =>
+    execFile(
+      ssh,
+      ['-G', ...args],
+      { cwd, windowsHide: true, timeout: 10000 },
+      (err, stdout, stderr) =>
+        err ? reject(new SystemSshError(lastLines(stderr) || err.message)) : resolve(stdout)
+    )
+  )
+  const command = /^proxycommand (.+?)\r?$/m.exec(out)?.[1]
+  if (!command || command === 'none') return args
+  const safe = proxyWithoutAskpass(command, process.env, proxyHelper(cwd))
+  // The first value wins in ssh.
+  return safe === command ? args : ['-o', `ProxyCommand=${safe}`, ...args]
+}
 
 /**
  * One named pipe for every SFTP connection; each ssh.exe gets its own random token,
@@ -328,28 +334,18 @@ export class AskpassServer {
   private server: net.Server | null = null
   private readonly pipe = `\\\\.\\pipe\\fuyplex-askpass-${randomBytes(12).toString('hex')}`
   private readonly askers = new Map<string, { ask: AskpassAnswer; asked: number }>()
-  private files: { cmd: string } | null = null
 
+  /** `dir`: the shipped helpers (askpass.cmd starts askpass.cjs with `node`). */
   constructor(
     private readonly dir: string,
     private readonly node: string = process.execPath
   ) {}
 
-  private ensure(): { cmd: string } {
-    if (!this.server) {
-      this.server = net.createServer((sock) => this.serve(sock))
-      this.server.listen(this.pipe)
-      this.server.on('error', (err) => console.error('askpass pipe', err))
-    }
-    if (!this.files) {
-      fs.mkdirSync(this.dir, { recursive: true })
-      const js = path.join(this.dir, 'askpass.js')
-      const cmd = path.join(this.dir, 'askpass.cmd')
-      fs.writeFileSync(js, HELPER_JS)
-      fs.writeFileSync(cmd, `@echo off\r\n"${this.node}" "${js}" %*\r\n`)
-      this.files = { cmd }
-    }
-    return this.files
+  private listen(): void {
+    if (this.server) return
+    this.server = net.createServer((sock) => this.serve(sock))
+    this.server.listen(this.pipe)
+    this.server.on('error', (err) => console.error('askpass pipe', err))
   }
 
   private serve(sock: net.Socket): void {
@@ -380,14 +376,15 @@ export class AskpassServer {
     })
   }
 
-  /** Environment for one ssh.exe; `release` forgets its token. */
-  register(ask: AskpassAnswer): { env: Record<string, string>; release(): void } {
-    const { cmd } = this.ensure()
+  /** Environment and folder for one ssh.exe; `release` forgets its token. */
+  register(ask: AskpassAnswer): { env: Record<string, string>; cwd: string; release(): void } {
+    this.listen()
     const token = randomBytes(24).toString('hex')
     this.askers.set(token, { ask, asked: 0 })
     return {
       env: {
-        SSH_ASKPASS: cmd,
+        ...askpassCommand(this.dir),
+        FUYPLEX_NODE: this.node,
         SSH_ASKPASS_REQUIRE: 'force',
         // The helper is this app's own executable, started as Node, without any
         // inspector or preload options this process was started with.
@@ -398,6 +395,7 @@ export class AskpassServer {
         // ssh only uses askpass with a DISPLAY set on some builds.
         DISPLAY: process.env.DISPLAY ?? 'fuyplex:0'
       },
+      cwd: this.dir,
       release: () => this.askers.delete(token)
     }
   }
@@ -412,9 +410,9 @@ export class AskpassServer {
 /**
  * Turns askpass questions into Fuyplex's password dialog. With `secretFrom` (a password
  * manager), the first hidden question (password or key passphrase) is answered from it;
- * if that fails, or ssh asks again (wrong password), the dialog asks instead. Behind a
- * jump host the jump's ssh asks first: then only the target's own "user@host's password"
- * question gets the secret, so it never goes to the jump server.
+ * if that fails, or ssh asks again (wrong password), the dialog asks instead. A jump host,
+ * also one only the user's ssh config names, asks first: so only a question that names the
+ * target's own user@host gets the secret, or one for a key file without a jump host.
  */
 export function askpassVia(
   t: { host: string; port: number; username?: string; jump?: unknown },
@@ -423,12 +421,16 @@ export function askpassVia(
 ): AskpassAnswer {
   let managerTried = false
   const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const ownPrompt = new RegExp(`^${esc(t.username ?? '')}@${esc(t.host)}'s password:\\s*$`, 'i')
+  // No user set: ssh picks one (its config or the Windows account), the host must still match.
+  const own = `${t.username ? esc(t.username) : '[^@\\s]+'}@${esc(t.host)}`
+  const ownPrompt = new RegExp(`^(${own}'s password:\\s*$|\\(${own}\\) )`, 'i')
+  const keyPrompt = /^Enter passphrase for (key )?['"]?[^\r\n]+:\s*$/i
   return async (q) => {
     const c = classifyAskpass(q)
     if (c.kind === 'refuse') return null
     let note = ''
-    const forTarget = !t.jump || ownPrompt.test(q.prompt.trim() + ' ')
+    const asked = q.prompt.trim() + ' '
+    const forTarget = ownPrompt.test(asked) || (!t.jump && keyPrompt.test(asked))
     if (secretFrom && !c.echo && !managerTried && forTarget && !/\bpin\b/i.test(q.prompt)) {
       managerTried = true
       try {
@@ -484,7 +486,9 @@ export function openSystemSftp(
   onEnd: () => void = () => {},
   spawnFn: typeof spawn = spawn,
   /** Aborted when the user cancels a question: ssh is stopped instead of waiting. */
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** The helpers folder: ASKPASS_ARGS names its config relative to it. */
+  cwd?: string
 ): Promise<SFTPWrapper> {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { SFTP } = require('ssh2/lib/protocol/SFTP.js') as { SFTP: SftpCtor }
@@ -492,6 +496,7 @@ export function openSystemSftp(
     let proc: ChildProcess
     try {
       proc = spawnFn(ssh, args, {
+        cwd,
         env: { ...process.env, ...env },
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe']

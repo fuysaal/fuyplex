@@ -223,7 +223,15 @@ export async function startSftpServer(opts: {
         s.on('shell', (a) => {
           const ch = a()
           ch.write('READY\r\n')
-          ch.on('data', (d: Buffer) => ch.write(d))
+          // An echo; `cd <folder>` also tells the folder, as shells with OSC 7 do.
+          let line = ''
+          ch.on('data', (d: Buffer) => {
+            ch.write(d)
+            line += d.toString()
+            const cd = /cd (\/\S*)\r/.exec(line)
+            if (cd) ch.write(`\x1b]7;file://testhost${cd[1]}\x07`)
+            if (line.includes('\r')) line = ''
+          })
         })
       })
     })

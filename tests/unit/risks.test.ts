@@ -13,10 +13,12 @@ describe('risk badges', () => {
       ...DEFAULT_SETTINGS,
       pasteWarning: false,
       listenerEnabled: true,
-      agentConfirmRisky: false
+      agentConfirmRisky: false,
+      sshAuditEnabled: false
     })
     expect(m.get('General')).toBe(1)
     expect(m.get('Features')).toBe(2)
+    expect(m.get('Connections')).toBe(1)
   })
 
   it('unmasked logs only count while logging is on', () => {

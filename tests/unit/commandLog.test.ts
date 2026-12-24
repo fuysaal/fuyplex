@@ -43,3 +43,14 @@ test('start, finish, csv', () => {
   expect(formatDuration(1500)).toBe('1.5 s')
   expect(formatDuration(null)).toBe('running')
 })
+
+test('a command that goes to another window leaves this timeline', () => {
+  commandLog.clear()
+  const e = { paneId: 'p', where: 'bash', command: 'sleep 9', cwd: null, start: 1 }
+  const id = commandLog.start(e)
+  commandLog.start({ ...e, command: 'ls' })
+  commandLog.remove(id)
+  expect(commandLog.list().map((x) => x.command)).toEqual(['ls'])
+  commandLog.remove(id)
+  expect(commandLog.list()).toHaveLength(1)
+})

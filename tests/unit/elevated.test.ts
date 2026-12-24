@@ -119,18 +119,12 @@ describe.runIf(process.platform === 'win32')(
       expect(await runPowerShell(raise(1223))).toBe(3)
       expect(await runPowerShell(raise(2))).toBe(1)
     })
-    it('the encoded command is valid PowerShell', () => {
-      const encoded = Buffer.from(
-        elevateScript(cmd).replace(/\$x = \[System\.Diagnostics\.Process\]::Start\(\$p\);/, ''),
-        'utf16le'
+    it('the script is valid PowerShell', () => {
+      const script = elevateScript(cmd).replace(
+        /\$x = \[System\.Diagnostics\.Process\]::Start\(\$p\);/,
+        ''
       )
-      expect(() =>
-        execFileSync('powershell.exe', [
-          '-NoProfile',
-          '-EncodedCommand',
-          encoded.toString('base64')
-        ])
-      ).not.toThrow()
+      expect(() => execFileSync('powershell.exe', ['-NoProfile', '-Command', script])).not.toThrow()
     })
   }
 )

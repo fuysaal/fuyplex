@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { tabsReducer, type Tab, type TabsState } from '../../src/renderer/src/layout/tabs'
+import {
+  drawOrder,
+  tabsReducer,
+  type Tab,
+  type TabsState
+} from '../../src/renderer/src/layout/tabs'
 
 const tab = (id: string): Tab => ({
   id,
@@ -21,6 +26,23 @@ describe('tabsReducer', () => {
   it('close active activates same index, or previous if last', () => {
     expect(tabsReducer(three(), { type: 'close', id: 't2' }).active).toBe('t3')
     expect(tabsReducer({ ...three(), active: 't3' }, { type: 'close', id: 't3' }).active).toBe('t2')
+  })
+  it('move puts the tab at a place, keeps the active one and stays in range', () => {
+    const ids = (id: string, to: number): string[] =>
+      tabsReducer(three(), { type: 'move', id, to }).tabs.map((t) => t.id)
+    expect(ids('t1', 2)).toEqual(['t2', 't3', 't1'])
+    expect(ids('t3', 0)).toEqual(['t3', 't1', 't2'])
+    expect(ids('t1', 1)).toEqual(['t2', 't1', 't3'])
+    expect(ids('t3', 99)).toEqual(['t1', 't2', 't3'])
+    expect(ids('t1', -1)).toEqual(['t1', 't2', 't3'])
+    expect(ids('nope', 0)).toEqual(['t1', 't2', 't3'])
+    expect(tabsReducer(three(), { type: 'move', id: 't1', to: 2 }).active).toBe('t2')
+  })
+  it('contents are drawn in the order opened, whatever the order of the tabs', () => {
+    const drawn = drawOrder([], ['a', 'b', 'c'])
+    expect(drawn).toEqual(['a', 'b', 'c'])
+    expect(drawOrder(drawn, ['c', 'a', 'b'])).toBe(drawn)
+    expect(drawOrder(drawn, ['d', 'c', 'a'])).toEqual(['a', 'c', 'd'])
   })
   it('close inactive keeps active', () => {
     expect(tabsReducer(three(), { type: 'close', id: 't1' }).active).toBe('t2')
@@ -47,6 +69,27 @@ describe('tabsReducer', () => {
     const t = s.tabs[1]
     expect(t.focused).toBe('n')
     expect(t.root).toMatchObject({ kind: 'split', dir: 'row' })
+  })
+  it('splitAuto divides the largest pane along its longer side', () => {
+    let s: TabsState = { tabs: [tab('t')], active: 't' }
+    for (const newId of ['a', 'b', 'c'])
+      s = tabsReducer(s, { type: 'splitAuto', newId, aspect: 1.6 })
+    const half = (a: string, b: string): object => ({
+      kind: 'split',
+      dir: 'column',
+      ratio: 0.5,
+      a: { kind: 'leaf', id: a },
+      b: { kind: 'leaf', id: b }
+    })
+    // A 2 x 2 grid.
+    expect(s.tabs[0].root).toEqual({
+      kind: 'split',
+      dir: 'row',
+      ratio: 0.5,
+      a: half('tp', 'b'),
+      b: half('a', 'c')
+    })
+    expect(s.tabs[0].focused).toBe('c')
   })
   it('closePane moves focus to sibling', () => {
     let s = tabsReducer(three(), { type: 'split', dir: 'row', newId: 'n' })

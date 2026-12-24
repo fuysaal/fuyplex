@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import Dialog from './Dialog'
 import { focusActiveTerminal, setModalOpen } from '../modal'
 import type { PendingPaste } from '../pasteAsk'
+import { showHidden } from '../pasteRisk'
 
 /** Lines shown in the preview; the rest is summarised. */
 const PREVIEW_LINES = 8
@@ -9,9 +10,10 @@ const PREVIEW_LINES = 8
 const CLOSE_MS = 140
 
 /**
- * Multi-line paste confirmation, styled like a Windows 10 dialog: icon, message,
+ * Multi-line or risky paste confirmation, styled like a Windows 10 dialog: icon, message,
  * a numbered preview, and a footer band with the buttons. Enter pastes, Esc cancels.
- * On a production host Cancel has the focus and the warning cannot be muted.
+ * On a production host Cancel has the focus and the warning cannot be muted; a risky paste
+ * always asks too, so it does not offer to turn the question off.
  */
 export default function PasteConfirm({
   request,
@@ -39,13 +41,13 @@ export default function PasteConfirm({
     }, CLOSE_MS)
   }
 
-  const all = request.text
+  const all = showHidden(request.text)
     .replace(/\r\n|\r/g, '\n')
     .replace(/\n$/, '')
     .split('\n')
   const shown = all.slice(0, PREVIEW_LINES)
   const more = all.length - shown.length
-  const { lines, production } = request
+  const { lines, production, risk } = request
 
   return (
     <Dialog
@@ -65,10 +67,11 @@ export default function PasteConfirm({
         <div className="paste-main">
           {production && <span className="paste-badge">PRODUCTION</span>}
           <h2 className="paste-title">
-            Paste {lines} line{lines === 1 ? '' : 's'}?
+            {lines === 0 ? 'Paste this command?' : `Paste ${lines} line${lines === 1 ? '' : 's'}?`}
           </h2>
+          {risk && <p className="paste-text paste-risk">{risk}</p>}
           <p className="paste-text">
-            Each line break runs a command.
+            {lines === 0 ? 'It runs when you press Enter.' : 'Each line break runs a command.'}
             {request.broadcast && ' It goes to every pane of this tab.'}
           </p>
           <ol className="paste-preview" aria-label="Text to paste">
@@ -86,6 +89,8 @@ export default function PasteConfirm({
       <div className="paste-footer">
         {production ? (
           <span className="paste-note">Production hosts always ask.</span>
+        ) : lines === 0 || risk ? (
+          <span />
         ) : (
           <label className="check paste-mute">
             <input

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import path from 'node:path'
+import { psQuote } from '../../shared/psQuote'
 import type { ShellInfo } from '../../shared/types'
 
 /**
@@ -35,8 +36,6 @@ export function winQuote(arg: string): string {
   return out + '\\'.repeat(slashes * 2) + '"'
 }
 
-const psLiteral = (s: string): string => `'${s.replace(/'/g, "''")}'`
-
 /** Exit code of the script when the user says No at the UAC prompt. */
 export const ELEVATE_CANCELLED_EXIT = 3
 
@@ -54,15 +53,15 @@ export function elevateScript(
   const lines = [
     "$ErrorActionPreference = 'Stop'",
     '$p = New-Object System.Diagnostics.ProcessStartInfo',
-    `$p.FileName = ${psLiteral(s.value)}`,
+    `$p.FileName = ${psQuote(s.value)}`,
     '$p.UseShellExecute = $true'
   ]
   if (s.args && s.args.length > 0)
-    lines.push(`$p.Arguments = ${psLiteral(s.args.map(winQuote).join(' '))}`)
+    lines.push(`$p.Arguments = ${psQuote(s.args.map(winQuote).join(' '))}`)
   if (opts.elevate !== false) lines.push("$p.Verb = 'runas'")
   if (opts.hidden) lines.push("$p.WindowStyle = 'Hidden'")
   if (startIn && path.win32.isAbsolute(startIn))
-    lines.push(`$p.WorkingDirectory = ${psLiteral(startIn)}`)
+    lines.push(`$p.WorkingDirectory = ${psQuote(startIn)}`)
   return [
     ...lines,
     `try { $x = [System.Diagnostics.Process]::Start($p)${opts.wait ? '; $x.WaitForExit()' : ''}; exit 0 }`,
@@ -88,10 +87,9 @@ const windowsPowerShell = (): string =>
 /** Runs a script with Windows PowerShell (always present) and resolves its exit code. */
 export const runPowerShell: RunPs = (script) =>
   new Promise((resolve) => {
-    const encoded = Buffer.from(script, 'utf16le').toString('base64')
     execFile(
       windowsPowerShell(),
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      ['-NoProfile', '-NonInteractive', '-Command', script],
       { windowsHide: true, timeout: 5 * 60_000 },
       (err) => {
         if (!err) return resolve(0)

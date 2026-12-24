@@ -115,12 +115,16 @@ function peInfo(file: string): Promise<PeInfo> {
       'signature=[string]$s.Status;signer=if($s.SignerCertificate){[string]$s.SignerCertificate.Subject}else{$null}}' +
       ' | ConvertTo-Json -Compress'
   ].join(';')
-  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  // Started from PowerShell 7, its module folders are inherited, and Windows PowerShell then
+  // fails to load Get-AuthenticodeSignature. Without the variable it uses its own folders.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psmodulepath')
+  )
   return new Promise((resolve, reject) => {
     execFile(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-      { env: { ...process.env, FUYPLEX_UPDATE_FILE: file }, windowsHide: true, timeout: 30_000 },
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { env: { ...env, FUYPLEX_UPDATE_FILE: file }, windowsHide: true, timeout: 30_000 },
       (err, out) => {
         if (err) return reject(new Error('INSPECT_FAILED'))
         try {

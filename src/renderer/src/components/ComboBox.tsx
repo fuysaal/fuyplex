@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { comboChoices, type ComboOption } from './comboChoices'
+import { comboChoices, comboPlace, type ComboOption } from './comboChoices'
 
 type InputProps = Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
@@ -20,7 +20,7 @@ export function ComboBox({
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState(false)
   const [active, setActive] = useState(-1)
-  const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null)
+  const [pos, setPos] = useState<React.CSSProperties | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listId = useId()
@@ -41,7 +41,7 @@ export function ComboBox({
     if (!open) return
     const place = (): void => {
       const r = box.current?.getBoundingClientRect()
-      if (r) setPos({ left: r.left, top: r.bottom + 2, width: r.width })
+      if (r) setPos({ left: r.left, minWidth: r.width, ...comboPlace(r, window.innerHeight) })
     }
     place()
     const close = (e: Event): void => {
@@ -62,7 +62,10 @@ export function ComboBox({
       if (!open) return show()
       const n = shown.length
       if (n === 0) return
-      setActive((a) => (e.key === 'ArrowDown' ? (a + 1) % n : a <= 0 ? n - 1 : a - 1))
+      const next = e.key === 'ArrowDown' ? (active + 1) % n : active <= 0 ? n - 1 : active - 1
+      setActive(next)
+      // A long list scrolls: the marked choice stays in sight.
+      document.getElementById(`${listId}-${next}`)?.scrollIntoView?.({ block: 'nearest' })
     } else if (e.key === 'Enter' && open && active >= 0 && active < shown.length) {
       e.preventDefault()
       pick(shown[active])
@@ -123,12 +126,7 @@ export function ComboBox({
         </button>
       )}
       {open && shown.length > 0 && (
-        <ul
-          id={listId}
-          className="combo-list"
-          role="listbox"
-          style={pos ? { left: pos.left, top: pos.top, minWidth: pos.width } : undefined}
-        >
+        <ul id={listId} className="combo-list" role="listbox" style={pos ?? undefined}>
           {shown.map((o, i) => (
             <li
               key={o.value}

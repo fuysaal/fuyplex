@@ -9,7 +9,8 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { Server, utils } from 'ssh2'
+import { Server } from 'ssh2'
+import { ed25519Pair } from '../helpers/ed25519'
 
 const SHOT = path.resolve('test-results/screens/task-9-screenshot.png')
 const PASSWORD = 'e2e-pa55'
@@ -33,7 +34,7 @@ test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-e2e-hosts-'))
   // This file checks what persists itself; restored tabs would add to its counts.
   fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({ restoreSession: false }))
-  const key = utils.generateKeyPairSync('ed25519')
+  const key = ed25519Pair()
   server = new Server({ hostKeys: [key.private] }, (client) => {
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && ctx.username === 'alice' && ctx.password === PASSWORD) {

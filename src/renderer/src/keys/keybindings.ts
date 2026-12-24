@@ -23,6 +23,11 @@ export function isMacUi(): boolean {
   )
 }
 
+/** Ctrl is held for a click or Enter; on macOS also ⌘, as Ctrl+click is a right click there. */
+export function ctrlHeld(e: { ctrlKey: boolean; metaKey: boolean }, mac = isMacUi()): boolean {
+  return e.ctrlKey || (mac && e.metaKey)
+}
+
 /**
  * Canonical chord of a key event. On macOS ⌘ plays the part of Ctrl (⌘C copies, ⌘T opens a
  * tab, ⌘K the palette) and the real Control key is left to the terminal program (⌃C, ⌃R, ⌃K

@@ -10,7 +10,6 @@ import os from 'node:os'
 import path from 'node:path'
 import net from 'node:net'
 import { waitForShell } from '../helpers/shellReady'
-import { openGroup } from '../helpers/settingsGroups'
 import { writePlainBashHome } from '../helpers/home'
 import { WIN, cdSystem, echo, promptRe, sleepThen, sum, systemPromptRe } from '../helpers/sh'
 
@@ -219,7 +218,6 @@ test('Features: switching highlights off stops painting new output', async () =>
   await page.keyboard.press('ControlOrMeta+,')
   await settings().getByRole('button', { name: 'Features' }).click()
   await page.screenshot({ path: path.resolve('test-results/screens/features.png') })
-  await openGroup(settings(), 'Terminal')
   await settings().getByLabel('Highlight words and addresses in output').uncheck()
   await settings().getByRole('button', { name: 'Save' }).click()
   await expect(settings().getByRole('status')).toHaveText('Saved')

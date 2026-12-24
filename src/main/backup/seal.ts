@@ -73,7 +73,8 @@ export function unseal(s: Sealed, pass: string): Record<string, string> {
     const d = crypto.createDecipheriv(
       'aes-256-gcm',
       key(pass, Buffer.from(s.salt, 'base64'), s.N, s.r, s.p),
-      Buffer.from(s.iv, 'base64')
+      Buffer.from(s.iv, 'base64'),
+      { authTagLength: 16 }
     )
     d.setAuthTag(Buffer.from(s.tag, 'base64'))
     const text = Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]).toString(

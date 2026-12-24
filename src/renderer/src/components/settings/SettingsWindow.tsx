@@ -8,6 +8,7 @@ import {
   FolderIcon,
   InfoIcon,
   RefreshIcon,
+  ServerIcon,
   KeyIcon,
   KeyboardIcon,
   PaletteIcon,
@@ -23,6 +24,7 @@ import AppearancePane from './AppearancePane'
 import GeneralPane from './GeneralPane'
 import { revealSetting } from './revealSetting'
 import PromptPane from './PromptPane'
+import ConnectionsPane from './ConnectionsPane'
 import FeaturesPane from './FeaturesPane'
 import SecurityPane from './SecurityPane'
 import { PolicyContext, usePolicySummary } from '../../policy'
@@ -59,6 +61,7 @@ const PANE_ICONS: Record<Pane, (p: { size?: number }) => React.JSX.Element> = {
   General: SlidersIcon,
   Appearance: PaletteIcon,
   Prompt: TerminalIcon,
+  Connections: ServerIcon,
   Features: SlidersIcon,
   Security: KeyIcon,
   Shortcuts: KeyboardIcon,
@@ -72,11 +75,18 @@ const PANE_ICONS: Record<Pane, (p: { size?: number }) => React.JSX.Element> = {
 /** The side list in three short groups, so thirteen entries read as three. */
 const NAV_GROUPS: ReadonlyArray<{ label: string; panes: readonly Pane[] }> = [
   { label: 'Terminal', panes: ['General', 'Appearance', 'Prompt', 'Shortcuts', 'Snippets'] },
-  { label: 'Connections', panes: ['SSH keys', 'Workspaces', 'Import / Export'] },
+  { label: 'Connections', panes: ['Connections', 'SSH keys', 'Workspaces', 'Import / Export'] },
   { label: 'Fuyplex', panes: ['Features', 'Security', 'Update', 'About'] }
 ]
 /** Panes edited as a draft and saved with the Save button. */
-const DRAFT_PANES: readonly Pane[] = ['General', 'Appearance', 'Prompt', 'Features', 'Security']
+const DRAFT_PANES: readonly Pane[] = [
+  'General',
+  'Appearance',
+  'Prompt',
+  'Connections',
+  'Features',
+  'Security'
+]
 
 export default function SettingsWindow({
   settings,
@@ -108,7 +118,7 @@ export default function SettingsWindow({
   const paneRef = useRef<HTMLDivElement>(null)
   const visiblePanes = panesFor(settings)
   const risky = riskyPanes(draft)
-  const results = searchSettings(query).filter((e) => visiblePanes.includes(e.pane as Pane))
+  const results = searchSettings(query, draft).filter((e) => visiblePanes.includes(e.pane as Pane))
   const choose = (e: SettingsEntry): void => {
     setQuery('')
     setHit(0)
@@ -120,6 +130,8 @@ export default function SettingsWindow({
     const root = paneRef.current
     // After the pane has rendered: the smallest element that shows the label.
     const t = setTimeout(() => {
+      // Done with it also when the label is not there: it must not jump there later.
+      setTarget(null)
       if (!root) return
       const els = [...root.querySelectorAll<HTMLElement>('label, h2, h3, button, p, span, dt')]
       const el = els
@@ -137,7 +149,6 @@ export default function SettingsWindow({
       // A setting in a folded section: unfold it first, then scroll once it has room.
       if (revealSetting(el)) setTimeout(show, 320)
       else show()
-      setTarget(null)
     }, 30)
     return () => clearTimeout(t)
   }, [target, pane])
@@ -145,6 +156,20 @@ export default function SettingsWindow({
   const register = useCallback((h: PaneHandlers | null) => {
     paneHandlers.current = h
   }, [])
+
+  // Saved in another window meanwhile: take its values for everything not edited here.
+  const base = useRef(settings)
+  useEffect(() => {
+    if (base.current === settings) return
+    const old = toDraft(base.current)
+    const next = toDraft(settings)
+    base.current = settings
+    setDraft((d) => {
+      const same = (k: keyof Draft): boolean => JSON.stringify(d[k]) === JSON.stringify(old[k])
+      const edited = (Object.keys(d) as (keyof Draft)[]).filter((k) => !same(k))
+      return { ...next, ...Object.fromEntries(edited.map((k) => [k, d[k]])) }
+    })
+  }, [settings])
 
   const edit = (d: Draft): void => {
     setDraft(d)
@@ -296,6 +321,7 @@ export default function SettingsWindow({
             {pane === 'General' && <GeneralPane draft={draft} onChange={edit} />}
             {pane === 'Appearance' && <AppearancePane draft={draft} onChange={edit} />}
             {pane === 'Prompt' && <PromptPane draft={draft} onChange={edit} />}
+            {pane === 'Connections' && <ConnectionsPane draft={draft} onChange={edit} />}
             {pane === 'Features' && <FeaturesPane draft={draft} onChange={edit} />}
             {pane === 'Security' && <SecurityPane draft={draft} onChange={edit} />}
             {pane === 'Workspaces' && (
@@ -347,7 +373,7 @@ export default function SettingsWindow({
       {confirmDefaults && (
         <ConfirmDialog
           active={active}
-          message="Put every setting in General, Appearance, Prompt and Features back to its default? Hosts, passwords, snippets, workspaces, shortcuts and logs are kept. Nothing changes until you press Save."
+          message="Put every setting in General, Appearance, Prompt, Connections, Features and Security back to its default? Hosts, passwords, the master password, snippets, workspaces, shortcuts and logs are kept. Nothing changes until you press Save."
           confirmLabel="Load defaults"
           onCancel={() => setConfirmDefaults(false)}
           onConfirm={() => {

@@ -1,3 +1,5 @@
+import { psQuote } from './psQuote'
+
 /**
  * The prompt Fuyplex can give local shells. A template mixes text with tokens:
  * {user} {host} {cwd} (full folder, ~ for home) {dir} (last folder) {time} {nl}.
@@ -125,13 +127,12 @@ export function bashPS1(parts: Part[], colors: boolean, fixed: Fixed | null): st
 
 /** PowerShell expression (string) for the prompt; `$l` is the current location. */
 export function powershellPrompt(parts: Part[], colors: boolean, fixed: Fixed): string {
-  const q = (s: string): string => `'${s.replace(/'/g, "''")}'`
   const cwd =
     '$(if ($l.ProviderPath.StartsWith($HOME, [StringComparison]::OrdinalIgnoreCase)) ' +
     "{ '~' + $l.ProviderPath.Substring($HOME.Length) } else { $l.ProviderPath })"
   const code: Record<Token, string> = {
-    user: q(fixed.user),
-    host: q(fixed.host),
+    user: psQuote(fixed.user),
+    host: psQuote(fixed.host),
     cwd,
     dir: '$(Split-Path -Leaf $l.ProviderPath)',
     time: '$(Get-Date -Format HH:mm:ss)',
@@ -139,7 +140,7 @@ export function powershellPrompt(parts: Part[], colors: boolean, fixed: Fixed): 
   }
   const esc = '[char]27'
   const items = parts.map((p) => {
-    if ('text' in p) return q(p.text)
+    if ('text' in p) return psQuote(p.text)
     const c = colors ? COLOUR[p.token] : undefined
     return c ? `${esc} + '[${c}m' + ${code[p.token]} + ${esc} + '[0m'` : code[p.token]
   })

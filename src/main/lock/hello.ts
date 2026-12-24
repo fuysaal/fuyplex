@@ -52,8 +52,6 @@ $t = $asTask.MakeGenericMethod([Windows.Security.Credentials.UI.UserConsentVerif
 'FUY:' + $t.Result
 `
 
-const encoded = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
-
 function powershell(
   script: string,
   env: Record<string, string>,
@@ -69,14 +67,8 @@ function powershell(
   return new Promise((resolve) => {
     execFile(
       exe,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-EncodedCommand',
-        encoded(script)
-      ],
+      // In plain sight: security software distrusts encoded commands and policy bypasses.
+      ['-NoProfile', '-NonInteractive', '-Command', script],
       { windowsHide: true, timeout: timeoutMs, env: { ...process.env, ...env } },
       (_err, stdout) => resolve(/FUY:(\w+)/.exec(String(stdout))?.[1] ?? '')
     )

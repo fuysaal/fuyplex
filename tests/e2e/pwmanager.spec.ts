@@ -12,7 +12,8 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { Server, utils } from 'ssh2'
+import { Server } from 'ssh2'
+import { ed25519Pair } from '../helpers/ed25519'
 import { findTool, runTool } from '../../src/main/pwmanager/tools'
 import { openGroup } from '../helpers/settingsGroups'
 
@@ -43,7 +44,7 @@ test.beforeAll(async () => {
   await run(['add', '-q', '-u', 'alice', '-p', db, 'Servers/web'], `${DB_PASS}\n${PASSWORD}\n`)
   await run(['add', '-q', '-u', 'bob', '-p', db, 'Other'], `${DB_PASS}\nother\n`)
 
-  const key = utils.generateKeyPairSync('ed25519')
+  const key = ed25519Pair()
   server = new Server({ hostKeys: [key.private] }, (client) => {
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && ctx.username === 'alice' && ctx.password === PASSWORD) {
@@ -113,8 +114,12 @@ test('a host takes its password from KeePassXC', async () => {
   // The unlock is remembered: the list and the second test ask nothing.
   await ed.getByRole('button', { name: 'Choose entry…' }).click()
   await expect(ed.getByText('4 entries: pick one')).toBeVisible()
+  // The field at the very bottom of the dialog: the list still fits in the window.
+  await entry.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+  await page.waitForTimeout(200) // a scroll closes an open list
   await entry.click()
   await page.waitForTimeout(400) // the list fades in
+  await expect(ed.getByRole('listbox')).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: 'test-results/keepass-entries.png' })
   await page.getByRole('option', { name: 'Servers/web' }).click()
   await expect(entry).toHaveValue('Servers/web')

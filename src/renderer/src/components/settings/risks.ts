@@ -19,7 +19,7 @@ export type RiskFields = Pick<
 
 export interface Risk {
   key: keyof RiskFields
-  pane: 'General' | 'Features' | 'Security'
+  pane: 'General' | 'Connections' | 'Features' | 'Security'
   /** True while the setting is on its risky side. */
   active(s: RiskFields): boolean
   why: string
@@ -58,7 +58,7 @@ export const RISKS: readonly Risk[] = [
   },
   {
     key: 'sshAuditEnabled',
-    pane: 'Features',
+    pane: 'Connections',
     active: (s) => !s.sshAuditEnabled,
     why: 'Weak or outdated server security is no longer pointed out when you connect.'
   }

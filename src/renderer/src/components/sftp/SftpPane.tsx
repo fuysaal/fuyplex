@@ -12,6 +12,8 @@ interface Props {
   hosts: Host[]
   /** Settings > Features: edit remote files locally. */
   remoteEdit: boolean
+  /** Settings > Connections: panels of a terminal start out following its folder. */
+  followTerminal: boolean
   focused: boolean
   onFocus(): void
 }
@@ -28,6 +30,7 @@ export default function SftpPane({
   source,
   hosts,
   remoteEdit,
+  followTerminal,
   focused,
   onFocus
 }: Props): React.JSX.Element {
@@ -45,7 +48,16 @@ export default function SftpPane({
   const [xfers, setXfers] = useState<Map<string, TransferInfo>>(new Map())
   const sshHosts = hosts.filter((h) => h.protocol === 'ssh')
 
+  // Which source each SFTP session was opened for: after a reconnect, a transfer of the
+  // old session can go on over the new one.
+  const [places, setPlaces] = useState<ReadonlyMap<string, string>>(new Map())
+
   const setPanel = (id: PanelId, i: PanelInfo): void => {
+    const { sid } = i
+    if (sid !== null) {
+      const key = sourceKey(sources[id])
+      setPlaces((m) => (m.get(sid) === key ? m : new Map(m).set(sid, key)))
+    }
     infoRef.current = { ...infoRef.current, [id]: i }
     setInfo(infoRef.current)
   }
@@ -64,6 +76,8 @@ export default function SftpPane({
     void window.fuyplex.listTransfers().then((all) => all.forEach(apply))
     return off
   }, [owner])
+  // Runs before the panels close their sessions, so part files can still be deleted.
+  useEffect(() => () => window.fuyplex.clearTransfers(owner, true), [owner])
 
   // Remote files open in the local editor, for this pane's sessions.
   const [edits, setEdits] = useState<Map<string, EditStatus>>(new Map())
@@ -102,9 +116,11 @@ export default function SftpPane({
   /** Files dropped from Explorer are on this PC, whatever the panels show. */
   const THIS_PC: PanelInfo = { ...EMPTY, ready: true, state: 'ready' }
 
-  const live = new Set([info.left.sid, info.right.sid].filter((s): s is string => s !== null))
+  const live = new Set(
+    [info.left, info.right].flatMap((i) => (i.ready && i.sid ? [places.get(i.sid)] : []))
+  )
   const isLive = (t: TransferInfo): boolean =>
-    [t.from, t.to].every((s) => s === null || live.has(s))
+    [t.from, t.to].every((s) => s === null || (places.has(s) && live.has(places.get(s))))
   const states: SftpStatus['state'][] = [info.left.state, info.right.state]
   const paneState = states.includes('closed')
     ? 'closed'
@@ -125,6 +141,7 @@ export default function SftpPane({
         hosts={sshHosts}
         terminals={terminals}
         remoteEdit={remoteEdit}
+        followTerminal={followTerminal}
         onEditError={setEditError}
         send={sendKind(info[id].side, info[other].side)}
         onSource={(s) => setSources((x) => ({ ...x, [id]: s }))}

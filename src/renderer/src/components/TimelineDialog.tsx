@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import Dialog from './Dialog'
 import { commandLog, formatDuration, toCsv } from '../commandLog'
+import { pollVisible } from '../pollVisible'
 
 const time = (ms: number): string =>
   new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -23,8 +24,7 @@ export default function TimelineDialog({
   // Running commands: keep their elapsed time moving.
   useEffect(() => {
     if (!active) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
+    return pollVisible(() => setNow(Date.now()), 1000)
   }, [active])
   const rows = useMemo(() => {
     void list

@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FileEntry, Side } from '../../../../shared/sftp'
+import { ctrlHeld } from '../../keys/keybindings'
 import {
   ArrowDownIcon,
   ArrowRightIcon,
@@ -41,6 +42,8 @@ interface Props {
   /** Remote panel before login. */
   disabled?: boolean
   onNavigate(path: string): void
+  /** Tells when a name is being typed or a question is open. */
+  onBusy?: (busy: boolean) => void
   onRefresh(): void
   onMkdir(name: string): Promise<void>
   onRename(entry: FileEntry, name: string): Promise<void>
@@ -113,6 +116,10 @@ export default function FilePanel(props: Props): React.JSX.Element {
     setOpError(null)
   }
 
+  const { onBusy } = props
+  const busy = edit !== null || confirm !== null || typed !== null
+  useEffect(() => onBusy?.(busy), [onBusy, busy])
+
   const run = (p: Promise<void>): void => {
     setOpError(null)
     p.then(props.onRefresh, (err: unknown) => {
@@ -142,7 +149,7 @@ export default function FilePanel(props: Props): React.JSX.Element {
       setSelected(new Set(names.slice(a, b + 1)))
       return
     }
-    if (e.ctrlKey) {
+    if (ctrlHeld(e)) {
       setSelected((s) => {
         const n = new Set(s)
         if (!n.delete(name)) n.add(name)
@@ -176,7 +183,7 @@ export default function FilePanel(props: Props): React.JSX.Element {
       if (up !== null) props.onNavigate(up)
     } else if (e.key === 'Delete' && selected.size > 0 && !atDrives) {
       setConfirm(selectedPaths())
-    } else if (e.key === 'a' && e.ctrlKey) {
+    } else if (e.key === 'a' && ctrlHeld(e)) {
       e.preventDefault()
       e.stopPropagation()
       setSelected(new Set(names))

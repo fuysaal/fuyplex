@@ -17,6 +17,9 @@ const fits = (v: unknown): boolean => JSON.stringify(v).length <= MAX_SNAPSHOT
 
 /** The tabs of the last run (session.json): restored at start-up when enabled. */
 export class SessionStore {
+  /** What this run last wrote: the same tabs again are not written again. */
+  private written: string | null = null
+
   constructor(private readonly file: string) {}
 
   load(): Snapshot | null {
@@ -27,11 +30,15 @@ export class SessionStore {
   /** null forgets the session (restore switched off). */
   save(s: unknown): void {
     if (s === null) {
+      this.written = null
       fs.rmSync(this.file, { force: true })
       return
     }
     if (!isSnapshot(s) || !fits(s)) throw new Error('INVALID_ARGS')
+    const text = JSON.stringify(s)
+    if (text === this.written && fs.existsSync(this.file)) return
     writeJsonAtomic(this.file, s)
+    this.written = text
   }
 }
 

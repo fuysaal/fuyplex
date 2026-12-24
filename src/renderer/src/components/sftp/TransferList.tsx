@@ -4,7 +4,7 @@ import { formatBytes, formatEta } from './paths'
 
 interface Props {
   transfers: TransferInfo[]
-  /** False once a session the transfer uses has ended: it cannot be retried. */
+  /** False when a side is no longer connected here: it cannot be retried. */
   isLive(t: TransferInfo): boolean
   onClear(): void
 }
@@ -92,7 +92,9 @@ export default function TransferList({
                 {connected &&
                   (t.status === 'cancelled' ||
                     (t.status === 'failed' && t.errorCode !== 'EXISTS')) && (
-                    <button onClick={() => window.fuyplex.retryTransfer(t.id, false)}>Retry</button>
+                    <button onClick={() => window.fuyplex.retryTransfer(t.id, false)}>
+                      {t.resumable ? 'Resume' : 'Retry'}
+                    </button>
                   )}
               </div>
             </li>

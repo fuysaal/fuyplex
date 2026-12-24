@@ -29,6 +29,12 @@ describe('master password vault', () => {
     expect(s.startsWith(SEALED)).toBe(true)
     expect(unseal(k, s)).toBe('pässwörd')
     expect(() => unseal(deriveKey('wrong', Buffer.alloc(16, 1), 2 ** 14), s)).toThrow()
+    // Cut inside the tag of an empty text: Node would accept 4 bytes of a tag.
+    const empty = seal(k, '')
+    const at = empty.length - Buffer.alloc(28).toString('base64').length
+    const raw = Buffer.from(empty.slice(at), 'base64')
+    expect(unseal(k, empty)).toBe('')
+    expect(() => unseal(k, empty.slice(0, at) + raw.subarray(0, 16).toString('base64'))).toThrow()
   })
 
   test('set, lock, unlock and remove; secrets are sealed inside DPAPI and survive each step', () => {
@@ -114,6 +120,8 @@ describe('lock manager', () => {
     lock: LockManager
     vault: Vault
     changed: ReturnType<typeof vi.fn>
+    hello: ReturnType<typeof vi.fn>
+    set: { lockEnabled: boolean }
     advance(ms: number): number
   } => {
     const vault = new Vault(fakeDpapi, path.join(tmp(), 'master.json'))
@@ -125,16 +133,18 @@ describe('lock manager', () => {
         () => new Map()
       )
     const changed = vi.fn()
+    const hello = vi.fn(async () => true)
+    const set = { lockEnabled: o.lockEnabled ?? false }
     let t = 0
     const lock = new LockManager({
       vault,
-      settings: () => ({ lockEnabled: o.lockEnabled ?? false, lockIdleMinutes: o.idle ?? 10 }),
-      helloAvailable: async () => true,
+      settings: () => ({ lockEnabled: set.lockEnabled, lockIdleMinutes: o.idle ?? 10 }),
+      helloAvailable: hello as () => Promise<boolean>,
       helloVerify: async () => o.hello ?? 'verified',
       changed,
       now: () => t
     })
-    return { lock, vault, changed, advance: (ms: number) => (t += ms) }
+    return { lock, vault, changed, hello, set, advance: (ms: number) => (t += ms) }
   }
 
   test('no lock configured: never locks', () => {
@@ -143,6 +153,27 @@ describe('lock manager', () => {
     expect(lock.lock()).toBe(false)
     lock.idle(99999)
     expect(lock.isLocked()).toBe(false)
+  })
+
+  test('Windows Hello is only looked up when the lock needs it, and once', async () => {
+    // Lock off, or a master password: no PowerShell is started for nothing.
+    const off = make({})
+    off.lock.settingsChanged()
+    off.lock.lock()
+    expect(off.hello).not.toHaveBeenCalled()
+    expect(off.lock.state().helloKnown).toBe(false)
+    expect(make({ master: true, lockEnabled: true }).hello).not.toHaveBeenCalled()
+    // Settings > Security asks.
+    expect(await off.lock.checkHello()).toMatchObject({ helloKnown: true, helloAvailable: true })
+    await off.lock.checkHello()
+    expect(off.hello).toHaveBeenCalledTimes(1)
+    expect(off.changed).toHaveBeenLastCalledWith(expect.objectContaining({ helloKnown: true }))
+    // Switched on later, or on from the start.
+    const later = make({})
+    later.set.lockEnabled = true
+    later.lock.settingsChanged()
+    expect(later.hello).toHaveBeenCalledTimes(1)
+    expect(make({ lockEnabled: true }).hello).toHaveBeenCalledTimes(1)
   })
 
   test('starts locked; Windows Hello opens it; cancel keeps it locked', async () => {

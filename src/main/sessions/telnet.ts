@@ -176,6 +176,8 @@ export function createTelnetSession(opts: {
       if (!ended) sock.write(encodeInput(d))
     },
     resize: (c, r) => parser.resize(c, r),
+    pause: () => void sock.pause(),
+    resume: () => void sock.resume(),
     close: () => {
       sock.destroy()
       end(null)

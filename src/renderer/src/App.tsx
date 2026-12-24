@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mergeBindings, type Action } from './keys/keybindings'
-import { useWorkspace, type OpenWhere } from './useWorkspace'
+import { useWorkspace } from './useWorkspace'
+import { openWhere, type OpenWhere } from './openWhere'
+import { savedHostOf } from './sshCommand'
 import { recordUse } from './hostUsage'
 import { useOverlays } from './useOverlays'
 import { chordForShell } from '../../shared/shells'
 import { DEFAULT_SETTINGS } from '../../shared/settingsDefaults'
 import TitleBar from './components/TitleBar'
 import PaneTree from './components/PaneTree'
-import TerminalPane from './components/TerminalPane'
+import TerminalPane, { type PaneSignal } from './components/TerminalPane'
 import SftpPane from './components/sftp/SftpPane'
 import LogsPane from './components/LogsPane'
 import HostSidebar from './components/HostSidebar'
@@ -26,6 +28,7 @@ import { useHostHotkeys } from './hostHotkeys'
 import type { PaletteChoice } from './components/CommandPalette'
 import type { Host, HostTag } from '../../shared/types'
 import { leaves } from './layout/splitTree'
+import { drawOrder } from './layout/tabs'
 import type { Settings, ShellInfo } from '../../shared/types'
 import { accentTokens } from '../../shared/accent'
 import LockScreen from './components/LockScreen'
@@ -34,6 +37,7 @@ import type { LockState } from '../../shared/ipc'
 import './fonts.css'
 import { ensureFont } from './fontLoad'
 import './theme.css'
+import { pollVisible } from './pollVisible'
 
 const FALLBACK_SETTINGS: Settings = DEFAULT_SETTINGS
 
@@ -64,6 +68,19 @@ export default function App(): React.JSX.Element | null {
     (bindings: Record<string, Action>) => setLoaded((l) => l && { ...l, bindings }),
     []
   )
+  // Saved in another window: this one follows, or its next save would undo the change.
+  useEffect(
+    () =>
+      window.fuyplex.onConfigChanged((kind) => {
+        if (kind === 'settings' || kind === 'all')
+          void window.fuyplex.getSettings().then(onSettingsSaved, console.error)
+        if (kind === 'keybindings' || kind === 'all')
+          void window.fuyplex
+            .getKeybindings()
+            .then((user) => setBindings(mergeBindings(user)), console.error)
+      }),
+    [onSettingsSaved, setBindings]
+  )
   // Locked at start: nothing (no terminal, no session) is opened until it is unlocked.
   const [lock, setLock] = useState<LockState | null>(null)
   const [started, setStarted] = useState(false)
@@ -79,6 +96,7 @@ export default function App(): React.JSX.Element | null {
         method: 'none',
         masterEnabled: false,
         helloAvailable: false,
+        helloKnown: false,
         failures: 0
       })
     )
@@ -292,7 +310,7 @@ function Workspace({
   const anyWaiting = waitingShells.length > 0
   useEffect(() => {
     if (!anyWaiting) return
-    const t = setInterval(() => {
+    return pollVisible(() => {
       window.fuyplex.listListeners().then(
         (r) => {
           const live = new Set(r.connections.map((c) => c.connId))
@@ -303,7 +321,6 @@ function Workspace({
         () => {}
       )
     }, 2000)
-    return () => clearInterval(t)
   }, [anyWaiting])
 
   /** Runs a host/group change, then reloads the list (also after a refusal). */
@@ -312,6 +329,11 @@ function Workspace({
       () => void ui.refreshHosts()
     )
   }
+  const tabIds = state.tabs.map((t) => t.id)
+  const [drawn, setDrawn] = useState<readonly string[]>([])
+  const order = drawOrder(drawn, tabIds)
+  if (order !== drawn) setDrawn(order)
+  const drawnTabs = order.flatMap((id) => state.tabs.find((t) => t.id === id) ?? [])
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
     if (!notice) return
@@ -343,7 +365,7 @@ function Workspace({
     }
     ws.openPane({ kind: 'ssh', spec: { hostId: h.id } }, where, h.name)
   }
-  useHostHotkeys(ui.hosts, bindings, (h) => openHost(h, 'tab'))
+  useHostHotkeys(ui.hosts, bindings, (h) => openHost(h, openWhere(false, settings.hostOpenIn)))
   const choose = (c: PaletteChoice, where: OpenWhere): void => {
     if ('workspace' in c) ws.openSnapshot(c.workspace.snapshot)
     else if ('host' in c) openHost(c.host, where)
@@ -380,7 +402,9 @@ function Workspace({
           tagOf={tagOfTab}
           onActivate={(id) => dispatch({ type: 'activate', id })}
           onClose={(id) => dispatch({ type: 'close', id })}
-          onNew={() => ws.openPane({ kind: 'local' }, 'tab')}
+          onNew={() => ws.runAction('tab.new')}
+          onMove={(id, to) => dispatch({ type: 'move', id, to })}
+          onDetach={ws.moveTab}
           shells={shells.map((shell) => ({
             shell,
             chord: chordForShell(shell.id, shells, bindings)
@@ -395,6 +419,7 @@ function Workspace({
           }
           onMoreShells={ui.openTerminals}
           onOpenSettings={ui.openSettings}
+          onOpenShortcuts={() => ui.openSettings('Shortcuts')}
           onOpenPalette={settings.titleSearchBox ? ui.openPalette : undefined}
           paletteChord={Object.keys(bindings).find((k) => bindings[k] === 'palette.open') ?? null}
           sidebarOpen={ui.sidebar}
@@ -405,26 +430,36 @@ function Workspace({
           project={settings.projectModeEnabled ? project : null}
           onOpenProject={() => ws.runAction('project.open')}
         />
-        {settings.buttonBarEnabled && ui.snippets.some((s) => s.bar) && (
-          <ButtonBar
-            snippets={ui.snippets.filter((s) => s.bar)}
-            macro={macro}
-            onEdit={() => ui.openSettings('Snippets')}
-          />
-        )}
+        {settings.snippetsEnabled &&
+          settings.buttonBarEnabled &&
+          ui.snippets.some((s) => s.bar) && (
+            <ButtonBar
+              snippets={ui.snippets.filter((s) => s.bar)}
+              macro={macro}
+              onEdit={() => ui.openSettings('Snippets')}
+            />
+          )}
         <div className="main">
           {ui.sidebar && (
             <HostSidebar
               onImport={() => ui.openSettings('Import / Export')}
               hosts={ui.hosts}
               groups={ui.groups}
+              openIn={settings.hostOpenIn}
               onOpen={openHost}
               onAddGroup={(name) => hostOp(window.fuyplex.addGroup(name))}
               onRenameGroup={(from, to) => hostOp(window.fuyplex.renameGroup(from, to))}
+              onOpenGroup={(name, hosts, where) => {
+                hosts.forEach((h) => recordUse(h.id))
+                ws.openHosts(hosts, where, name)
+              }}
               onRemoveGroup={(name) => hostOp(window.fuyplex.removeGroup(name))}
               onMoveHost={(h, g) => hostOp(window.fuyplex.moveHost(h.id, g))}
-              onOpenSftp={(h) =>
-                ws.openPane({ kind: 'sftp', source: { kind: 'ssh', hostId: h.id } }, 'tab')
+              onOpenSftp={
+                settings.sftpEnabled
+                  ? (h) =>
+                      ws.openPane({ kind: 'sftp', source: { kind: 'ssh', hostId: h.id } }, 'tab')
+                  : null
               }
               onNew={() => ui.openEditor(null)}
               onEdit={(h) => ui.openEditor(h)}
@@ -432,7 +467,7 @@ function Workspace({
             />
           )}
           <div className="workspace">
-            {state.tabs.map((tab) => (
+            {drawnTabs.map((tab) => (
               <PaneTree
                 key={tab.id}
                 root={tab.root}
@@ -466,32 +501,74 @@ function Workspace({
                         source={spec.source}
                         hosts={ui.hosts}
                         remoteEdit={settings.remoteEditEnabled}
+                        followTerminal={settings.sftpFollowTerminal}
                         focused={focused}
                         onFocus={() => dispatch({ type: 'focus', paneId: id })}
                       />
                     )
                   }
-                  return spec ? (
-                    <TerminalPane
-                      id={id}
-                      spec={spec}
-                      settings={settings}
-                      fontSize={ws.fontSize}
-                      bindings={bindings}
-                      focused={focused}
-                      hidden={hidden}
-                      onFocus={() => dispatch({ type: 'focus', paneId: id })}
-                      onExit={(code) => ws.onPaneExit(id, code)}
-                      onReconnect={() => ws.onPaneReconnect(id)}
-                      onShell={(shell) => ws.onPaneShell(id, shell)}
-                      onHandle={ws.setHandle}
-                      broadcasting={ws.broadcast.has(tab.id)}
-                      tag={tagOfPane(id)}
-                      label={tab.title}
-                      onBroadcast={(d) => ws.onPaneBroadcast(id, d)}
-                      onSignal={(sg) => ws.onPaneSignal(id, sg)}
-                    />
-                  ) : null
+                  if (!spec) return null
+                  // `ssh <saved host>` shows the connection over the local terminal.
+                  const isOver = spec.kind === 'ssh' && spec.over !== undefined
+                  const below = isOver ? spec.over?.spec : spec
+                  const common = {
+                    settings,
+                    fontSize: ws.fontSize,
+                    bindings,
+                    onFocus: () => dispatch({ type: 'focus', paneId: id }),
+                    broadcasting: ws.broadcast.has(tab.id),
+                    label: tab.title,
+                    onBroadcast: (d: string) => ws.onPaneBroadcast(id, d),
+                    onSignal: (sg: PaneSignal) => ws.onPaneSignal(id, sg),
+                    onNotice: (text: string) => setToast({ error: true, text })
+                  }
+                  return (
+                    <>
+                      {below && (
+                        <TerminalPane
+                          key="own"
+                          {...common}
+                          id={id}
+                          spec={below}
+                          focused={focused && !isOver}
+                          hidden={hidden || isOver}
+                          covered={isOver}
+                          tag={isOver ? null : tagOfPane(id)}
+                          onExit={(code) =>
+                            isOver ? ws.onBaseExit(id, code) : ws.onPaneExit(id, code)
+                          }
+                          onReconnect={() => ws.onPaneReconnect(id)}
+                          onShell={(shell) => ws.onPaneShell(id, shell)}
+                          onHandle={ws.setHandle}
+                          onCommand={(command) => {
+                            const h = settings.savedHostCommand
+                              ? savedHostOf(
+                                  command,
+                                  ui.hosts.filter((x) => x.protocol === 'ssh')
+                                )
+                              : null
+                            if (h) ws.coverPane(id, h)
+                            return h !== null
+                          }}
+                        />
+                      )}
+                      {isOver && (
+                        <TerminalPane
+                          key="over"
+                          {...common}
+                          id={`${id}:ssh`}
+                          spec={spec}
+                          focused={focused}
+                          hidden={hidden}
+                          tag={tagOfPane(id)}
+                          onExit={(code) => ws.onPaneExit(id, code)}
+                          onReconnect={() => ws.onPaneReconnect(id)}
+                          onHandle={(_, h) => ws.setOverHandle(id, h)}
+                          onBack={spec.over ? () => ws.uncoverPane(id) : undefined}
+                        />
+                      )}
+                    </>
+                  )
                 }}
               />
             ))}

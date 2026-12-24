@@ -229,6 +229,13 @@ const MARK: Record<Severity, string> = {
   weak: '\x1b[31m✗\x1b[0m'
 }
 
+/** One line for a terminal that starts clean: only what is weak; '' = nothing is. */
+export function auditWarning(a: Audit): string {
+  if (a.grade !== 'weak') return ''
+  const weak = a.items.filter((i) => i.severity === 'weak').map((i) => `${i.what}: ${i.detail}`)
+  return `\x1b[31m[fuyplex] SSH security: weak\x1b[0m\x1b[2m · ${weak.join(' · ')}\x1b[0m\r\n`
+}
+
 /** Report for a terminal, with SGR colours: grade, every check, criteria, tips. */
 export function auditBanner(a: Audit): string {
   const head =

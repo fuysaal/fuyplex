@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import Dialog from './Dialog'
 import { policyMessage } from '../policyText'
 import type { ListenerConnection } from '../../../shared/ipc'
+import { pollVisible } from '../pollVisible'
 
 interface Props {
   active: boolean
@@ -39,9 +40,7 @@ export default function ListenersDialog({ active, onClose, onAttach }: Props): R
   }
   useEffect(() => {
     if (!active) return
-    refresh()
-    const t = setInterval(refresh, 2000)
-    return () => clearInterval(t)
+    return pollVisible(refresh, 2000)
   }, [active])
 
   const start = (): void => {

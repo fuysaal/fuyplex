@@ -5,7 +5,7 @@ import path from 'node:path'
 
 const handlers = new Map<string, (e: unknown, p: unknown) => unknown>()
 vi.mock('electron', () => ({
-  app: { getPath: () => os.tmpdir(), getVersion: () => '9.9.9' },
+  app: { getPath: () => os.tmpdir(), getVersion: () => '9.9.9', getAppPath: () => process.cwd() },
   BrowserWindow: {},
   dialog: {},
   shell: { openPath: vi.fn(async () => '') },
@@ -69,11 +69,11 @@ test('group channels create, rename, remove and move', () => {
   expect(() => call(IPC.groupsAdd, { name: ' ' })).toThrow('INVALID_GROUP')
 })
 
-test('an rdp host cannot be opened as an ssh session', () => {
+test('an rdp host cannot be opened as an ssh session', async () => {
   const h = call(IPC.hostsSave, { ...ssh, protocol: 'rdp', port: 3389, auth: 'interactive' }) as {
     id: string
   }
-  expect(() => call(IPC.createSsh, { hostId: h.id, cols: 80, rows: 24 })).toThrow('NOT_SSH')
+  await expect(call(IPC.createSsh, { hostId: h.id, cols: 80, rows: 24 })).rejects.toThrow('NOT_SSH')
 })
 
 test('new error codes reach the renderer', () => {

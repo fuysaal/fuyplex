@@ -415,3 +415,60 @@ test('pipelined transfers keep bytes in order (large random file both ways, empt
   expect(fs.readFileSync(path.join(back, 'rand.bin')).equals(data)).toBe(true)
   expect(fs.statSync(path.join(back, 'empty.txt')).size).toBe(0)
 }, 60_000)
+
+test('a broken upload and download continue over a new connection', async () => {
+  await open()
+  const crypto = await import('node:crypto')
+  const local = path.join(dir, 'resume')
+  fs.mkdirSync(local)
+  const data = crypto.randomBytes(24 * 1024 * 1024 + 5)
+  fs.writeFileSync(path.join(local, 'up.bin'), data)
+  const remote = path.join(dir, 'remote', 'home')
+  fs.writeFileSync(path.join(remote, 'down.bin'), data)
+
+  let alive = 's1'
+  let breakAt = 8 * 1024 * 1024
+  const q: TransferQueue = new TransferQueue(
+    (t) => {
+      if (t.status !== 'running' || t.bytes < breakAt) return
+      breakAt = Infinity
+      const dead = alive
+      alive = ''
+      session!.close()
+      q.endSession(dead)
+    },
+    {
+      progressMs: 0,
+      isAlive: (id) => id === alive,
+      revive: () => (alive === '' ? null : { id: alive, fs: session!.remote() })
+    }
+  )
+  const both = [
+    { from: null, to: 's1', src: localFs, srcPath: path.join(local, 'up.bin') },
+    { from: 's2', to: null, dst: localFs, srcPath: '/home/down.bin', dstDir: local }
+  ]
+  for (const [i, j] of both.entries()) {
+    const r = session!.remote()
+    const t = q.add({ owner: 'p', src: r, dst: r, dstDir: '/home', ...j })
+    await q.whenIdle()
+    const info = (): typeof t => q.list().find((x) => x.id === t.id)!
+    expect(info()).toMatchObject({ status: 'failed', resumable: true, error: 'Connection closed' })
+    // Still no connection: the retry says so and loses nothing.
+    q.retry(t.id, false)
+    expect(info()).toMatchObject({ status: 'failed', resumable: true, error: 'Not connected' })
+    await open()
+    alive = `s${i + 2}`
+    q.retry(t.id, false)
+    await q.whenIdle()
+    expect(info()).toMatchObject({ status: 'done', bytes: data.length })
+    breakAt = 8 * 1024 * 1024
+  }
+  expect(fs.readFileSync(path.join(remote, 'up.bin')).equals(data)).toBe(true)
+  expect(fs.readFileSync(path.join(local, 'down.bin')).equals(data)).toBe(true)
+  expect([...fs.readdirSync(remote), ...fs.readdirSync(local)].sort()).toEqual([
+    'down.bin',
+    'down.bin',
+    'up.bin',
+    'up.bin'
+  ])
+}, 60_000)

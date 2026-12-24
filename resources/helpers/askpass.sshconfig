@@ -1,0 +1,8 @@
+# Used only when Fuyplex's password dialog answers ssh.exe (see src/main/sessions/systemSsh.ts).
+# ssh hands the question to askpass.cmd, and in "keyboard-interactive" the server writes
+# that question: cmd.exe would run commands hidden in it. So that method stays off, here
+# and not only as an option because the ssh that -J starts gets this file but no options.
+KbdInteractiveAuthentication no
+# -F replaces both usual files, so read them from here. The first value wins: above.
+Include ~/.ssh/config
+Include __PROGRAMDATA__/ssh/ssh_config

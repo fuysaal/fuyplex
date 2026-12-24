@@ -73,6 +73,9 @@ export default function AboutPane(): React.JSX.Element {
   const openKeys = (): void => {
     window.fuyplex.openKeybindingsFile().catch(() => setError('Could not open keybindings.json'))
   }
+  const openSettings = (): void => {
+    window.fuyplex.openSettingsFile().catch(() => setError('Could not open settings.json'))
+  }
   return (
     <div>
       <h2 className="pane-title">About</h2>
@@ -87,7 +90,14 @@ export default function AboutPane(): React.JSX.Element {
       <p className="dialog-text">All data stays on this computer.</p>
       <button type="button" onClick={openKeys}>
         Open keybindings.json
+      </button>{' '}
+      <button type="button" onClick={openSettings}>
+        Open settings.json
       </button>
+      <p className="hint">
+        Edits to these files apply the next time Fuyplex starts; saving Settings before that
+        replaces settings.json.
+      </p>
       {error && (
         <p className="form-error" role="alert">
           {error}

@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from '../../src/shared/settingsDefaults'
 import { buildRows, initialIndex, parseSlash } from '../../src/renderer/src/components/paletteRows'
 import { usageScore, withUse, type HostUsage } from '../../src/renderer/src/hostUsage'
 import type { Host, Snippet } from '../../src/shared/types'
@@ -13,7 +14,9 @@ const mk = (id: string, name: string, host = name): Host =>
     group: null,
     auth: 'agent',
     keyPath: null,
-    hasSecret: false
+    hasSecret: false,
+    elevate: null,
+    hasRootSecret: false
   }) as Host
 const host = mk('h1', 'web-1', 'web1')
 const many = Array.from({ length: 20 }, (_, i) => mk(`h${i}`, `web-${i}`))
@@ -123,4 +126,22 @@ test('typing finds snippets by command and commands by name with their shortcut'
 
 test('">" searches commands only', () => {
   expect(keys('>web').every((k) => k.startsWith('action:'))).toBe(true)
+})
+
+test('switched-off features leave Ctrl+K: no containers, no snippets', () => {
+  const off = { ...DEFAULT_SETTINGS, containersEnabled: false, snippetsEnabled: false }
+  expect(keys('web').some((k) => k.includes('a'.repeat(12)))).toBe(true)
+  expect(keys('web', { features: off }).some((k) => k.includes('a'.repeat(12)))).toBe(false)
+  const on = keys('listening')
+  expect(on.length).toBeGreaterThan(keys('listening', { features: off }).length)
+})
+
+test('a setting that its page does not show now is not offered', () => {
+  const find = (aiEnabled: boolean): boolean =>
+    keys('/settings ollama port', {
+      panes: ['Features'],
+      features: { ...DEFAULT_SETTINGS, aiEnabled }
+    }).includes('setting:Features/Ollama port')
+  expect(find(true)).toBe(true)
+  expect(find(false)).toBe(false)
 })

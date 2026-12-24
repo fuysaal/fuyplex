@@ -2,9 +2,19 @@ import { PasswordManagers } from './pwmanager'
 import { findTool, runTool } from './pwmanager/tools'
 import { IPC } from '../shared/ipc'
 import path from 'node:path'
-import { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, powerMonitor } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  powerMonitor,
+  screen
+} from 'electron'
 import { createMainWindow } from './window'
 import { loadSettings } from './store/settings'
+import { preloadPolicy } from './policy'
 import { cleanupStagedUpdates, registerUpdateIpc } from './update'
 import { registerAiIpc } from './ai'
 import { closeListeners, pruneSessionLogs, rdpDeps, registerIpc } from './ipc'
@@ -13,6 +23,7 @@ import { cleanupRdpCredentials } from './sessions/rdp'
 import { bindSessionLifecycle } from './sessions/lifecycle'
 import { HostStore, createSafeStorageCipher } from './store/hosts'
 import { SessionManager } from './sessions/manager'
+import { running } from './sessions/pty'
 import { KnownHosts } from './store/knownHosts'
 import { PromptBroker } from './prompts'
 import { SftpManager } from './sftp/ipc'
@@ -27,26 +38,28 @@ import { DEBUG_SWITCHES, testHooksAllowed } from './testHooks'
 import { Vault } from './lock/vault'
 import { LockManager } from './lock/lock'
 import { helloAvailable, helloVerify } from './lock/hello'
+import { cascade, Windows } from './windows'
+import { dropBounds, onStrip, TabMoves } from './tabMoves'
 import { guardIpc, registerLockIpc, windowHandle } from './lock/ipc'
 
-let mainWindow: BrowserWindow | null = null
-
-const send = (ch: string, payload: unknown): void => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(ch, payload)
-}
-const manager = new SessionManager(send)
-const prompts = new PromptBroker(send)
-const sftp = new SftpManager(send, (file) =>
-  openInEditor(file, loadSettings(app.getPath('userData')).externalEditor)
+const windows = new Windows()
+const send = (ch: string, payload: unknown, owner?: number): void =>
+  windows.send(ch, payload, owner)
+const owner = (): number | undefined => windows.current()
+const manager = new SessionManager(send, owner, (of) => windows.hurry(of))
+const prompts = new PromptBroker(send, () => windows.asked())
+const sftp = new SftpManager(
+  send,
+  (file) => openInEditor(file, loadSettings(app.getPath('userData')).externalEditor),
+  owner
 )
-// Pending prompts are cancelled whenever sessions are torn down.
-const teardown = {
-  closeAll: (): void => {
-    prompts.cancelAll()
-    manager.closeAll()
-    sftp.closeAll()
-  }
+/** Ends the sessions of one window, or all; their pending prompts are cancelled too. */
+function teardown(of?: number): void {
+  prompts.cancelAll(of)
+  manager.closeAll(of)
+  sftp.closeAll(of)
 }
+let quitting = false
 
 // An installed Fuyplex never runs with a debugging port: another program could start it
 // that way and read the terminals (and passwords typed into them) over the DevTools protocol.
@@ -69,10 +82,10 @@ if (process.env.FUYPLEX_USER_DATA) app.setPath('userData', process.env.FUYPLEX_U
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  // Starting Fuyplex again opens another window (null until the first one is up).
+  let openWindow: (() => void) | null = null
   app.on('second-instance', () => {
-    if (!mainWindow) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.focus()
+    if (!quitting) openWindow?.()
   })
 
   app.on('will-quit', () => {
@@ -104,7 +117,9 @@ if (!app.requestSingleInstanceLock()) {
     enabled: () => loadSettings(app.getPath('userData')).errorReports
   })
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    // Started in index.ts; nothing below may read a setting before the policy is known.
+    await preloadPolicy()
     // Saved passwords: DPAPI, plus the master password's key when one is set.
     const vault = new Vault(
       createSafeStorageCipher(),
@@ -124,13 +139,14 @@ if (!app.requestSingleInstanceLock()) {
       vault,
       settings: () => loadSettings(app.getPath('userData')),
       helloAvailable,
-      helloVerify: () => helloVerify(windowHandle(mainWindow), 'Unlock Fuyplex'),
+      helloVerify: () => helloVerify(windowHandle(windows.last()), 'Unlock Fuyplex'),
       changed: (s) => {
         // Unlocked password managers are forgotten with the lock.
         if (s.locked) managers.forget()
         send(IPC.lockChanged, s)
       }
     })
+    windows.bindIpc(ipcMain)
     // Before any other handler: while locked only unlocking and window controls answer.
     guardIpc(
       ipcMain,
@@ -159,16 +175,93 @@ if (!app.requestSingleInstanceLock()) {
         : null
     )
     const snippets = new SnippetStore(path.join(app.getPath('userData'), 'snippets.json'))
-    registerIpc({ manager, hosts, knownHosts, prompts, sftp, snippets, managers })
+    const keepers = registerIpc({
+      manager,
+      hosts,
+      knownHosts,
+      prompts,
+      sftp,
+      snippets,
+      managers,
+      windows,
+      vault
+    })
     registerUpdateIpc()
     const onboarding = new Onboarding(app.getPath('userData'))
     ipcMain.handle(IPC.onboardingGet, () => onboarding.shouldWelcome())
     ipcMain.handle(IPC.onboardingDone, () => onboarding.done(app.getVersion()))
     registerAiIpc(ipcMain, () => loadSettings(app.getPath('userData')))
+    const newWindow = (over: BrowserWindow | null, at?: Electron.Point | null): number => {
+      const from = over?.getNormalBounds()
+      const win = createMainWindow(
+        loadSettings(app.getPath('userData')).theme,
+        from &&
+          (at
+            ? dropBounds(from, at, screen.getDisplayNearestPoint(at).workArea)
+            : cascade(from, screen.getDisplayMatching(from).workArea)),
+        at !== undefined
+      )
+      const id = windows.add(win)
+      win.on('enter-full-screen', () => send(IPC.windowFullscreenChanged, true, id))
+      win.on('leave-full-screen', () => send(IPC.windowFullscreenChanged, false, id))
+      bindSessionLifecycle(win.webContents, { closeAll: () => teardown(id) })
+      win.on('close', (e) => confirmClose(win, id, e))
+      let wasPrimary = false
+      win.on('close', () => {
+        wasPrimary = windows.primary() === id
+      })
+      win.on('closed', () => {
+        teardown(id)
+        tabMoves.closed(id)
+        for (const k of keepers) k.closed(id, wasPrimary, quitting)
+      })
+      return id
+    }
+    openWindow = () => void newWindow(windows.last())
+    const tabMoves = new TabMoves({
+      manager,
+      windowAt: (at, except) =>
+        windows.find(
+          (w) => w.isVisible() && !w.isMinimized() && onStrip(w.getBounds(), at),
+          except
+        ),
+      open: (from, at) =>
+        newWindow(windows.get(from), at && { x: Math.round(at.x), y: Math.round(at.y) }),
+      deliver: (to, tab) => {
+        windows.send(IPC.tabArrived, tab, to)
+        windows.get(to)?.focus()
+      }
+    })
+    tabMoves.register(ipcMain)
+    // Closing a window ends its terminals and connections: ask first (Settings > General).
+    const confirmClose = (win: BrowserWindow, id: number, e: Electron.Event): void => {
+      const n = manager.countOf(id)
+      if (testHooksAllowed() || n === 0) return
+      if (!loadSettings(app.getPath('userData')).confirmClose) return
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'question',
+        buttons: ['Close', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: windows.count > 1 ? 'Close this window?' : 'Close Fuyplex?',
+        message: `Close ${windows.count > 1 ? 'this window' : 'Fuyplex'} and end ${n} open ${n === 1 ? 'session' : 'sessions'}?`,
+        detail:
+          'Running programs and SSH connections stop. Turn this question off in Settings > General.'
+      })
+      if (choice !== 0) {
+        e.preventDefault()
+        quitting = false
+      }
+    }
+    openWindow()
+    // Housekeeping comes after the first window so it does not delay it. Still in the same
+    // turn: no request from the window is answered before the leftovers are gone.
     // The installer copy from the last update has run by now.
     cleanupStagedUpdates()
     // Local copies of remote files left by a crash.
     fs.rmSync(editRoot(), { recursive: true, force: true })
+    // Scripts that versions up to 0.9.6 wrote for ssh.exe; they ship with the app now.
+    fs.rmSync(path.join(app.getPath('userData'), 'askpass'), { recursive: true, force: true })
     // Old session logs go by the chosen retention: now and every hour.
     pruneSessionLogs()
     setInterval(pruneSessionLogs, 60 * 60 * 1000).unref()
@@ -182,44 +275,28 @@ if (!app.requestSingleInstanceLock()) {
         /* folder on a file system without modes */
       }
     }
-    mainWindow = createMainWindow(loadSettings(app.getPath('userData')).theme)
-    applyGlobalHotkey(loadSettings(app.getPath('userData')), () => mainWindow)
-    mainWindow.on('enter-full-screen', () => send(IPC.windowFullscreenChanged, true))
-    mainWindow.on('leave-full-screen', () => send(IPC.windowFullscreenChanged, false))
-    bindSessionLifecycle(mainWindow.webContents, teardown)
-    // Closing the window ends every terminal and connection: ask first (Settings > General).
-    mainWindow.on('close', (e) => {
-      const win = mainWindow
-      if (!win || testHooksAllowed() || manager.count === 0) return
-      if (!loadSettings(app.getPath('userData')).confirmClose) return
-      const n = manager.count
-      const choice = dialog.showMessageBoxSync(win, {
-        type: 'question',
-        buttons: ['Close', 'Cancel'],
-        defaultId: 1,
-        cancelId: 1,
-        title: 'Close Fuyplex?',
-        message: `Close Fuyplex and end ${n} open ${n === 1 ? 'session' : 'sessions'}?`,
-        detail:
-          'Running programs and SSH connections stop. Turn this question off in Settings > General.'
-      })
-      if (choice !== 0) e.preventDefault()
-    })
-    mainWindow.on('closed', () => {
-      mainWindow = null
-    })
+    applyGlobalHotkey(loadSettings(app.getPath('userData')), () => windows.last())
   })
 
   // Credentials Fuyplex added for Remote Desktop are removed before the process exits.
   let rdpCleaned = false
   app.on('before-quit', (e) => {
-    teardown.closeAll()
+    quitting = true
+    teardown()
     if (process.platform !== 'win32' || rdpCleaned) return
     const deps = rdpDeps()
     if (deps.ledger.list().length === 0) return
     e.preventDefault()
     rdpCleaned = true
     void cleanupRdpCredentials(deps).finally(() => app.quit())
+  })
+  // The windows are closed and the terminals told to end; leave once they have (see `running`).
+  let waited = false
+  app.on('will-quit', (e) => {
+    if (waited || running.count === 0) return
+    e.preventDefault()
+    waited = true
+    void running.ended(3000).then(() => app.quit())
   })
   app.on('window-all-closed', () => app.quit())
 }

@@ -38,7 +38,19 @@ export const localFs: FileSystem = {
   stat: async (p) => {
     try {
       const st = await fsp.stat(p)
-      return { kind: st.isDirectory() ? 'dir' : 'file', size: st.isDirectory() ? 0 : st.size }
+      return {
+        kind: st.isDirectory() ? 'dir' : 'file',
+        size: st.isDirectory() ? 0 : st.size,
+        mtime: st.mtimeMs
+      }
+    } catch {
+      return null
+    }
+  },
+  regularSize: async (p) => {
+    try {
+      const st = await fsp.lstat(p)
+      return st.isFile() ? st.size : null
     } catch {
       return null
     }
@@ -46,8 +58,11 @@ export const localFs: FileSystem = {
   mkdir: async (p) => {
     await fsp.mkdir(p)
   },
-  readStream: (p) => fs.createReadStream(p),
-  writeStream: (p, opts) => fs.createWriteStream(p, { flags: opts?.exclusive ? 'wx' : 'w' }),
+  readStream: (p, opts) => fs.createReadStream(p, { start: opts?.start ?? 0 }),
+  writeStream: (p, opts) =>
+    opts?.start !== undefined
+      ? fs.createWriteStream(p, { flags: 'r+', start: opts.start })
+      : fs.createWriteStream(p, { flags: opts?.exclusive ? 'wx' : 'w' }),
   removeFile: (p) => fsp.rm(p, { force: true }),
   rename: (from, to) => fsp.rename(from, to),
   // fs.rename replaces the target in one step on Windows (MoveFileEx REPLACE_EXISTING).

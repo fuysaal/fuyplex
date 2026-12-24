@@ -45,7 +45,9 @@ export function seal(key: Buffer, text: string): string {
 export function unseal(key: Buffer, sealed: string): string {
   if (!sealed.startsWith(SEALED)) throw new Error('NOT_SEALED')
   const raw = Buffer.from(sealed.slice(SEALED.length), 'base64')
-  const d = crypto.createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12))
+  const d = crypto.createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12), {
+    authTagLength: 16
+  })
   d.setAuthTag(raw.subarray(12, 28))
   return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8')
 }

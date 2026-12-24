@@ -1,6 +1,7 @@
 import {
   auditBanner,
   auditNegotiation,
+  auditWarning,
   offerCollector,
   type Negotiated
 } from '../../src/shared/sshAudit'
@@ -127,4 +128,15 @@ test('offerCollector reads the remote lists from ssh2 debug lines, first handsha
     mac: ['hmac-sha2-256-etm@openssh.com'],
     strictKex: true
   })
+})
+
+test('a clean start warns about weak servers only, with the weak parts', () => {
+  expect(auditWarning(auditNegotiation(neg()))).toBe('')
+  const weak = auditNegotiation(neg({ cipher: '3des-cbc' }))
+  expect(weak.grade).toBe('weak')
+  const line = auditWarning(weak)
+  expect(line).toContain('SSH security: weak')
+  expect(line).toContain('3des-cbc')
+  expect(line).not.toContain('curve25519')
+  expect(line.match(/\n/g)).toHaveLength(1)
 })
