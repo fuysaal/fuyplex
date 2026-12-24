@@ -277,11 +277,13 @@ test('after Clear, a line typed ahead opens the container: a split does not run 
   await page.keyboard.press('ControlOrMeta+T')
   await expect(panes).toHaveCount(1)
   await page.waitForTimeout(4000)
-  await page.keyboard.press('ControlOrMeta+Shift+K')
-  await page.keyboard.type('echo cleared', { delay: 40 })
-  await page.keyboard.press('Enter')
+  await page.keyboard.type('echo gone\r') // at the top line there is nothing to clear
   await page.waitForTimeout(1500)
-  await page.keyboard.type(process.platform === 'win32' ? 'ping -n 4 127.0.0.1\r' : 'sleep 3\r')
+  await page.keyboard.press('ControlOrMeta+Shift+K')
+  await expect.poll(lastTerminal).not.toMatch(/gone/)
+  const slow = process.platform === 'win32' ? 'ping -n 4 127.0.0.1' : 'sleep 3'
+  await page.keyboard.type(slow, { delay: 40 })
+  await page.keyboard.press('Enter')
   await page.waitForTimeout(700)
   await page.keyboard.type(`docker exec -it ${NAME} sh\r`)
   await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
