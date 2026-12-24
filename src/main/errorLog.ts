@@ -28,12 +28,33 @@ const ADDRESS = '[address]'
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** Folders and files of Fuyplex itself: in a path they are not a server of the same name. */
+const OWN_PATHS = new Set(
+  'app out main index renderer preload assets resources node_modules programs local appdata fuyplex'.split(
+    ' '
+  )
+)
+
+/** `run` is a stretch of hex digits, ":" and "."; `before` and `after` are its neighbours. */
+function maskIPv6(run: string, before: string, after: string): string {
+  if (/\w/.test(after)) return run
+  // "node:fe80::1": the address starts behind the first colon.
+  const start = /\w/.test(before) ? run.indexOf(':') + 1 : 0
+  if (/\w/.test(before) && (start === 0 || run[start] === ':')) return run
+  const rest = run.slice(start)
+  // The end may be punctuation: "fe80::1: reset", "fe80::1."
+  for (const addr of [rest, rest.replace(/\.+$/, ''), rest.replace(/:\.*$/, '')])
+    if (/[\da-f]/i.test(addr) && net.isIPv6(addr))
+      return run.slice(0, start) + ADDRESS + rest.slice(addr.length)
+  return run
+}
+
 /** Masks where the user connects to: `names` (the saved servers), addresses and URLs. */
 export function maskServers(text: string, names: readonly string[] = []): string {
   let s = text
-    // Web and server addresses, with a user name or password in them.
+    // Web and server addresses, with a user name or password (it may hold a "/") in them.
     .replace(
-      /\b((?:https?|wss?|ssh|sftp|ftp|socks\w*|rdp|vnc|telnet):\/\/)[^\s/'"<>)]+/gi,
+      /\b((?:https?|wss?|ssh|sftp|ftp|socks\w*|rdp|vnc|telnet):\/\/)(?:[^\s'"<>]*@)?[^\s/'"<>)]+/gi,
       `$1${ADDRESS}`
     )
     // "getaddrinfo ENOTFOUND db.example", "connect ECONNREFUSED 10.0.0.5:22"
@@ -44,13 +65,19 @@ export function maskServers(text: string, names: readonly string[] = []): string
     .replace(/(?<![\w.+/\\-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g, ADDRESS)
   for (const n of [...new Set(names)].sort((a, b) => b.length - a.length))
     if (n.length > 2)
-      s = s.replace(new RegExp(`(?<![\\w.-])${escapeRe(n)}(?![\\w-])`, 'gi'), ADDRESS)
+      s = s.replace(
+        new RegExp(
+          `(?<![\\w.-]${OWN_PATHS.has(n.toLowerCase()) ? '|[^\\\\/][\\\\/]' : ''})${escapeRe(n)}(?![\\w-])`,
+          'gi'
+        ),
+        ADDRESS
+      )
   return s
     .replace(/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)/g, (m) =>
       net.isIPv4(m) ? ADDRESS : m
     )
-    .replace(/(?<![\w:.])[\da-f:][\da-f:.]*:[\da-f:.]*[\da-f](?![\w:])/gi, (m) =>
-      net.isIPv6(m) || net.isIPv6(m.replace(/:\d+$/, '')) ? ADDRESS : m
+    .replace(/[\da-f:.]{3,}/gi, (m, at: number, all: string) =>
+      maskIPv6(m, all[at - 1] ?? '', all[at + m.length] ?? '')
     )
 }
 

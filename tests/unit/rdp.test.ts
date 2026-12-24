@@ -78,11 +78,20 @@ test('the password is in no command line', async () => {
   expect(d.calls.filter((c) => c[0] !== 'add' && c.join(' ').includes('S3cret-pw'))).toEqual([])
 })
 
-test('Windows does not take the credential: a clear error, and it is still cleaned up later', async () => {
+test('Windows does not take the credential: a clear error, and nothing stays behind', async () => {
   const d = fakeDeps(NONE_LIST, [], { credentialFails: true })
   await expect(openRdp(target, d)).rejects.toThrow('RDP_FAILED')
   expect(d.calls.some((c) => c[0] === 'mstsc.exe')).toBe(false)
-  expect(d.recorded).toEqual(['TERMSRV/desk'])
+  expect(d.calls.at(-1)).toEqual([CMDKEY, '/delete:TERMSRV/desk'])
+  expect(d.recorded).toEqual([])
+})
+
+test('a password too long for cmdkey is not stored: mstsc asks', async () => {
+  const d = fakeDeps(NONE_LIST)
+  await openRdp({ ...target, password: 'a'.repeat(256) }, d)
+  expect(d.calls.map((c) => c[0])).toEqual(['mstsc.exe'])
+  await openRdp({ ...target, password: 'a'.repeat(255) }, d)
+  expect(d.calls.some((c) => c[0] === 'add')).toBe(true)
 })
 
 test('a password with control characters is refused', () => {
@@ -173,17 +182,43 @@ test('a client that cannot start is reported and the credential is removed', asy
   await expect.poll(() => d.recorded).toEqual([])
 })
 
+/** The password Windows holds for a credential, as base64 of its UTF-16 text. */
+const READ_BACK = `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Cred {
+  [StructLayout(LayoutKind.Sequential)] struct C { public int F, T; public IntPtr N, Co; public long W; public int S; public IntPtr B; }
+  [DllImport("advapi32", CharSet = CharSet.Unicode)] static extern bool CredReadW(string n, int t, int f, out IntPtr p);
+  public static string Get(string n) {
+    IntPtr p; if (!CredReadW(n, 1, 0, out p)) return "none";
+    var c = (C)Marshal.PtrToStructure(p, typeof(C)); var b = new byte[c.S];
+    if (c.S > 0) Marshal.Copy(c.B, b, 0, c.S);
+    return Convert.ToBase64String(b);
+  }
+}
+'@
+[Cred]::Get($env:FUYPLEX_TEST_CRED)`
+
 test.runIf(process.platform === 'win32')(
   'the real cmdkey takes the password from its console',
   async () => {
     const name = 'TERMSRV/fuyplex-test-probe.invalid'
     const cmdkey = (arg: string): string => execFileSync(CMDKEY, [arg], { encoding: 'latin1' })
+    const stored = (): string =>
+      Buffer.from(
+        execFileSync(systemTool('powershell.exe'), ['-NoProfile', '-Command', READ_BACK], {
+          encoding: 'utf8',
+          env: { ...process.env, FUYPLEX_TEST_CRED: name }
+        }).trim(),
+        'base64'
+      ).toString('utf16le')
     try {
-      expect(await addCredential(name, 'probe', ' p"%^&|ö ')).toBe(true)
-      expect(cmdkey(`/list:${name}`).split(name).length - 1).toBeGreaterThanOrEqual(2)
+      for (const pw of [' p"%^&|öşİ😀 ', 'x'.repeat(255)]) {
+        expect(await addCredential(name, 'probe', pw)).toBe(true)
+        expect(stored()).toBe(pw)
+      }
     } finally {
       cmdkey(`/delete:${name}`)
     }
   },
-  20_000
+  30_000
 )

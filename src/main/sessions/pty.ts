@@ -6,7 +6,7 @@ import type * as NodePty from 'node-pty'
 import type { Session } from './types'
 import { createElevatedSession, type ElevatedDeps } from './elevatedPty'
 import { localPath } from './localPath'
-import { fileExists, pathDirs, programPath, requireProgram } from '../programPath'
+import { fileExists, pathDirs, requireProgram } from '../programPath'
 import { isAbsoluteWinPath } from '../../shared/keyPath'
 import { psQuote } from '../../shared/psQuote'
 import type { ShellInfo, ShellKind } from '../../shared/types'
@@ -754,7 +754,7 @@ export function createPtySession(opts: {
     )
     return Object.assign(session, { fileOf })
   }
-  const pty = loadNodePty().spawn(programPath(opts.shell), args, {
+  const pty = loadNodePty().spawn(requireProgram(opts.shell), args, {
     name: 'xterm-256color',
     cols: opts.cols,
     rows: opts.rows,

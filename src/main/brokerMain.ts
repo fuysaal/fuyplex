@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { runAdminBroker } from './sessions/adminBroker'
-import { programPath } from './programPath'
+import { requireProgram } from './programPath'
 import { loadNodePty } from './sessions/pty'
 import { DEBUG_SWITCHES } from './testHooks'
 
@@ -39,7 +39,7 @@ export function startBroker(): void {
   app.setPath('userData', profile)
   app.disableHardwareAcceleration()
   void runAdminBroker(process.argv, (spec) =>
-    loadNodePty().spawn(programPath(spec.file), spec.args, {
+    loadNodePty().spawn(requireProgram(spec.file), spec.args, {
       name: 'xterm-256color',
       cols: spec.cols,
       rows: spec.rows,

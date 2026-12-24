@@ -67,6 +67,9 @@ const SAFE = /^[^\r\n\0"]*$/
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/
 
+/** cmdkey cuts a longer answer short, or stores an empty password, and reports success. */
+const MAX_PASSWORD = 255
+
 export function isValidRdpTarget(t: RdpTarget): boolean {
   return (
     t.host !== '' &&
@@ -84,7 +87,8 @@ export async function openRdp(t: RdpTarget, deps: RdpDeps): Promise<void> {
   if (!exe) throw new Error('RDP_NO_CLIENT')
   const target = `TERMSRV/${t.host}`
   let addedCredential = false
-  if (t.password !== null && t.username !== '') {
+  // Without a credential (also for a password that is too long for it) mstsc asks.
+  if (t.password !== null && t.password.length <= MAX_PASSWORD && t.username !== '') {
     const existing = await deps.run(CMDKEY, [`/list:${target}`])
     // The header line ("Currently stored credentials for TERMSRV/x:", localised) names
     // the target too; a stored entry adds a second mention. Language independent.
@@ -95,7 +99,12 @@ export async function openRdp(t: RdpTarget, deps: RdpDeps): Promise<void> {
     if (!hasOwn) {
       deps.ledger.add(target)
       const added = await deps.addCredential(target, t.username, t.password).catch(() => false)
-      if (!added) throw new Error('RDP_FAILED')
+      if (!added) {
+        // Not ours any more: one that the user saves later under this name must stay.
+        await deps.run(CMDKEY, [`/delete:${target}`]).catch(() => undefined)
+        deps.ledger.remove(target)
+        throw new Error('RDP_FAILED')
+      }
       addedCredential = true
     }
   }

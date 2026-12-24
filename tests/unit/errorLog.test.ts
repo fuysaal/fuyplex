@@ -65,7 +65,13 @@ describe('local error report', () => {
     ['peer [2001:db8::7]:22', 'peer [[address]]:22'],
     ['login root@db.corp.example failed', 'login [address] failed'],
     ['GET https://u:p@git.corp.example:8443/x', 'GET [address]/x'],
-    ['host Edge-FW01 is gone', 'host [address] is gone']
+    ['host Edge-FW01 is gone', 'host [address] is gone'],
+    ['peer fe80::1: reset', 'peer [address]: reset'],
+    ['peer fe80::1.', 'peer [address].'],
+    ['net 2001:db8:: down', 'net [address] down'],
+    ['node:fe80::1', 'node:[address]'],
+    ['open ssh://bob:p/ss@db.corp.example now', 'open ssh://[address] now'],
+    ['open \\\\edge-fw01\\share', 'open \\\\[address]\\share']
   ])('masks server names and addresses: %s', (text, want) => {
     expect(maskServers(text, ['edge-fw01']).replace('https://', '')).toBe(want)
   })
@@ -79,6 +85,14 @@ describe('local error report', () => {
       'my-edge-fw01-tool'
     ])
       expect(maskServers(s, ['edge-fw01'])).toBe(s)
+  })
+
+  it("a server named like one of Fuyplex's own folders does not hide the code position", () => {
+    const at = 'at x (%USERPROFILE%\\resources\\app.asar\\out\\main\\index.js:1:2)'
+    expect(maskServers(at, ['main', 'app'])).toBe(at)
+    expect(maskServers('lost main, \\\\app\\c$', ['main', 'app'])).toBe(
+      'lost [address], \\\\[address]\\c$'
+    )
   })
 
   it('a huge message does not block the app', () => {
