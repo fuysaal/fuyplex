@@ -96,7 +96,10 @@ export function defaultUnixShell(
 
 /** zsh: folder (OSC 7) and exit code (OSC 133;D) before each prompt. */
 const ZSH_HOOKS = [
-  '__fuy_precmd() { local rc=$?; printf "\\e]133;D;%s\\a" "$rc"; printf "\\e]7;file://%s%s\\e\\\\" "${HOST:-}" "$PWD"; }',
+  '__fuy_precmd() { local rc=$?; printf "\\e]133;D;%s\\a" "$rc"; printf "\\e]7;file://%s%s\\e\\\\" "${HOST:-}" "$PWD"; ' +
+    '[ -z "$__fuy_key" ] || printf "\\e]133;P;fuyplex=%s\\a" "$__fuy_key"; }',
+  // Kept by this shell only, not passed on to the programs it starts.
+  '__fuy_key=${FUY_PROMPT_KEY:-}; unset FUY_PROMPT_KEY',
   'autoload -Uz add-zsh-hook && add-zsh-hook precmd __fuy_precmd'
 ].join('\n')
 
@@ -146,6 +149,8 @@ export function zshDotDir(noCase: boolean): string {
 }
 
 /** fish: the same reports from event handlers ($status is the command's in fish_postexec). */
-export const FISH_INIT =
+export const fishInit = (key = ''): string =>
   'function __fuy_exit --on-event fish_postexec; printf "\\e]133;D;%s\\a" $status; end; ' +
-  'function __fuy_cwd --on-event fish_prompt; printf "\\e]7;file://%s%s\\e\\\\" (hostname) "$PWD"; end'
+  'function __fuy_cwd --on-event fish_prompt; printf "\\e]7;file://%s%s\\e\\\\" (hostname) "$PWD"; ' +
+  (key ? `printf "\\e]133;P;fuyplex=${key}\\a"; ` : '') +
+  'end'

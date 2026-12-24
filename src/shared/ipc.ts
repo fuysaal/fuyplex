@@ -327,7 +327,8 @@ export interface FuyplexApi {
     admin?: boolean,
     /** The terminal already shows text: go on below it. */
     below?: boolean
-  ): Promise<{ id: string; shell: string }>
+    /** `promptKey`: what the shell shows with each of its own prompts (see HomePrompt). */
+  ): Promise<{ id: string; shell: string; promptKey: string }>
   /** The session's current folder when main can find it out (SSH on Linux), else null. */
   sessionCwd(id: string): Promise<string | null>
   /** Shows a path printed in a local terminal in the file manager; false = no such file. */

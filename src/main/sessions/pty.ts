@@ -12,7 +12,7 @@ import { psQuote } from '../../shared/psQuote'
 import type { ShellInfo, ShellKind } from '../../shared/types'
 import { bashPS1, cmdPrompt, powershellPrompt, type Fixed, type Part } from '../../shared/prompt'
 import {
-  FISH_INIT,
+  fishInit,
   defaultUnixShell,
   detectUnixShells,
   parseEtcShells,
@@ -502,6 +502,12 @@ function shellKind(shell: string): ShellKind {
 }
 
 /**
+ * Tells the terminal that this prompt is the shell's own, with the key only that shell was
+ * given: anything else a prompt reports can be printed by a server too (see HomePrompt).
+ */
+const ownPrompt = (key: string): string => `]133;P;fuyplex=${key}`
+
+/**
  * PowerShell prompt wrapper: reports the current folder (OSC 9;9, as Windows
  * Terminal does) before the user's own prompt, so a split opens in the same place.
  */
@@ -514,13 +520,14 @@ const PS_REPORT =
  * PowerShell prompt: the folder report, then `own` (an expression) or, by
  * default, the user's own prompt function.
  */
-const psPrompt = (own: string | null): string =>
+const psPrompt = (own: string | null, key?: string): string =>
   (own === null ? '$global:__fuyplexPrompt = $function:prompt; ' : '') +
   // $? first: any statement before it would reset it. OSC 133;D;<code> ends the command.
   'function global:prompt { $ec = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }; ' +
   '$l = $executionContext.SessionState.Path.CurrentLocation; ' +
   PS_REPORT +
   "$o = [char]27 + ']133;D;' + $ec + [char]7 + $o; " +
+  (key ? `$o += [char]27 + '${ownPrompt(key)}' + [char]7; ` : '') +
   (own === null
     ? "$o + $(if ($global:__fuyplexPrompt) { & $global:__fuyplexPrompt } else { 'PS ' + $l + '> ' }) }"
     : `$o + ${own} }`)
@@ -547,6 +554,10 @@ const PS_PLAIN_FILES =
 /** bash: OSC 7 with $PWD on every prompt (printf is a builtin: no process per prompt). */
 const BASH_CWD =
   'printf "\\e]133;D;%s\\a" "$__fuy_rc"; printf "\\e]7;file://%s%s\\e\\\\" "${HOSTNAME:-}" "$PWD"'
+/** bash: the key (see ownPrompt), kept from the programs the shell starts. */
+const BASH_KEY =
+  '; export -n FUY_PROMPT_KEY; [ -z "${FUY_PROMPT_KEY-}" ] || ' +
+  `printf "\\e${ownPrompt('%s')}\\a" "$FUY_PROMPT_KEY"`
 /** Saved first: any command before the report (even PS1=…) would reset $?. */
 const BASH_RC = '__fuy_rc=$?; '
 
@@ -586,21 +597,30 @@ export function shellIntegration(
   shell: string,
   env: Record<string, string | undefined> = process.env,
   prompt: PromptSpec | null = null,
-  profile: { kind?: ShellKind; prelude?: string; noCase?: boolean; fileColours?: boolean } = {}
+  profile: {
+    kind?: ShellKind
+    prelude?: string
+    noCase?: boolean
+    fileColours?: boolean
+    key?: string
+  } = {}
 ): { args: string[]; env: Record<string, string> } {
   const kind = profile.kind ?? shellKind(shell)
   const pre = profile.prelude ? `${profile.prelude}; ` : ''
   /** bash: set PS1 on every prompt (wins over ~/.bashrc), then report the folder. */
   const nocase = profile.noCase ? BASH_NOCASE : ''
+  const key = profile.key
+  const report = BASH_CWD + (key ? BASH_KEY : '')
+  const keyEnv: Record<string, string> = key ? { FUY_PROMPT_KEY: key } : {}
   const bash = (fixed: Fixed | null): string =>
     BASH_RC +
     nocase +
     (prompt
-      ? `PS1='${bashPS1(prompt.parts, prompt.colors, fixed).replace(/'/g, "'\\''")}'; ${BASH_CWD}`
-      : BASH_CWD)
+      ? `PS1='${bashPS1(prompt.parts, prompt.colors, fixed).replace(/'/g, "'\\''")}'; ${report}`
+      : report)
   const ps = prompt
-    ? psPrompt(powershellPrompt(prompt.parts, prompt.colors, prompt.fixed))
-    : psPrompt(null)
+    ? psPrompt(powershellPrompt(prompt.parts, prompt.colors, prompt.fixed), key)
+    : psPrompt(null, key)
   switch (kind) {
     case 'pwsh':
       return {
@@ -614,30 +634,36 @@ export function shellIntegration(
       const own = prompt
         ? cmdPrompt(prompt.parts, prompt.colors, prompt.fixed)
         : env.PROMPT || '$p$g'
-      return { args: [], env: { PROMPT: '$e]9;9;$p$e\\' + own } }
+      const mine = key ? `$e${ownPrompt(key)}$e\\` : ''
+      return { args: [], env: { PROMPT: '$e]9;9;$p$e\\' + mine + own } }
     }
     case 'gitbash':
-      return { args: ['--login', '-i'], env: { PROMPT_COMMAND: bash(prompt?.fixed ?? null) } }
+      return {
+        args: ['--login', '-i'],
+        env: { PROMPT_COMMAND: bash(prompt?.fixed ?? null), ...keyEnv }
+      }
     case 'bash':
       // MSYS2, Cygwin: their own --login -i comes with the profile.
-      return { args: [], env: { PROMPT_COMMAND: bash(prompt?.fixed ?? null) } }
+      return { args: [], env: { PROMPT_COMMAND: bash(prompt?.fixed ?? null), ...keyEnv } }
     case 'zsh':
       // A private ZDOTDIR loads the user's own files, then adds the reports (unixShells.ts).
       return {
         args: [],
         env: {
           ZDOTDIR: zshDotDir(profile.noCase === true),
+          ...keyEnv,
           ...(env.ZDOTDIR ? { FUY_USER_ZDOTDIR: env.ZDOTDIR } : {})
         }
       }
     case 'fish':
-      return { args: ['--init-command', FISH_INIT], env: {} }
+      return { args: ['--init-command', fishInit(key)], env: {} }
     case 'wsl': {
-      // WSLENV carries the variable into the Linux side; \u and \h are Linux's own.
-      const list = (env.WSLENV ?? '').split(':').filter((v) => v && v !== 'PROMPT_COMMAND')
+      // WSLENV carries the variables into the Linux side; \u and \h are Linux's own.
+      const own = { PROMPT_COMMAND: bash(null), ...keyEnv }
+      const list = (env.WSLENV ?? '').split(':').filter((v) => v && !(v in own))
       return {
         args: [],
-        env: { PROMPT_COMMAND: bash(null), WSLENV: [...list, 'PROMPT_COMMAND'].join(':') }
+        env: { ...own, WSLENV: [...list, ...Object.keys(own)].join(':') }
       }
     }
     default:
@@ -702,6 +728,8 @@ export function createPtySession(opts: {
   noTelemetry?: boolean
   /** bash: case-insensitive Tab and cd (Settings > General). */
   noCase?: boolean
+  /** Shown by the shell with each of its prompts (letters and digits). */
+  key?: string
   /** Fuyplex colours file lists itself (Settings > Appearance). */
   fileColours?: boolean
   /** Run as administrator through the admin broker (Windows; see elevatedPty.ts). */
@@ -713,7 +741,8 @@ export function createPtySession(opts: {
   const integ = shellIntegration(opts.shell, process.env, opts.prompt ?? null, {
     ...prof,
     noCase: opts.noCase,
-    fileColours: opts.fileColours
+    fileColours: opts.fileColours,
+    key: opts.key
   })
   const kind = prof.kind ?? shellKind(opts.shell)
   const start = startDir(

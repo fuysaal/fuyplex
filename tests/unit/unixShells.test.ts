@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import {
-  FISH_INIT,
   ZSH_NOCASE,
   defaultUnixShell,
   detectUnixShells,
+  fishInit,
   parseEtcShells,
   zshFiles
 } from '../../src/main/sessions/unixShells'
@@ -58,13 +58,18 @@ describe('Linux / macOS shells', () => {
     expect(f['.zshenv']).toContain('"$ZDOTDIR/.zshenv"')
     expect(f['.zshrc']).toContain('add-zsh-hook precmd __fuy_precmd')
     expect(f['.zshrc']).toContain('133;D')
+    // The key of the terminal, not passed on to the programs it starts.
+    expect(f['.zshrc']).toContain('133;P;fuyplex=')
+    expect(f['.zshrc']).toContain('unset FUY_PROMPT_KEY')
     expect(f['.zshrc'].trim().split('\n').slice(-2)[0]).toBe('ZDOTDIR="${FUY_USER_ZDOTDIR:-$HOME}"')
     expect(f['.zshrc']).not.toContain(ZSH_NOCASE)
     expect(zshFiles(true)['.zshrc']).toContain(ZSH_NOCASE)
   })
 
   test('fish reports the exit code after a command and the folder at the prompt', () => {
-    expect(FISH_INIT).toContain('--on-event fish_postexec')
-    expect(FISH_INIT).toContain('--on-event fish_prompt')
+    expect(fishInit('')).toContain('--on-event fish_postexec')
+    expect(fishInit('')).toContain('--on-event fish_prompt')
+    expect(fishInit('')).not.toContain('133;P')
+    expect(fishInit('aa11')).toContain('133;P;fuyplex=aa11')
   })
 })

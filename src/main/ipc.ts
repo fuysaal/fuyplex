@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { TransferUi } from './transfer'
 import {
   containerCwd,
@@ -974,9 +974,11 @@ export function registerIpc({
     if (admin && (!profile || p.shell === undefined || !canElevate(profile)))
       throw new Error('ELEVATE_UNSUPPORTED')
     let session
+    const promptKey = randomBytes(16).toString('hex')
     try {
       session = createPtySession({
         shell,
+        key: promptKey,
         profile,
         cols: p.cols,
         rows: p.rows,
@@ -1002,7 +1004,7 @@ export function registerIpc({
     const id = manager.add(session, sl.log, sl.notice)
     sl.bind(id)
     // A profile (a WSL distribution, a VS shell) is named by its label, not its program.
-    return { id, shell: label }
+    return { id, shell: label, promptKey }
   })
 
   ipcMain.handle(IPC.sessionLatency, (_e, p: unknown) => {

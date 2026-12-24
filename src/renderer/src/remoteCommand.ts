@@ -4,8 +4,9 @@
  * land in the same place. Only commands that are known to just open a shell count: one
  * that does work (`docker exec web rm x`, `ssh srv reboot`) must never run twice.
  *
- * A server can print a false prompt report and any text, so what the screen shows may be
- * its doing: such a command is only put at the prompt of the split, for the user to run.
+ * Only what was typed at the local shell's own prompt counts (see HomePrompt). A server can
+ * print any text, so what the screen shows may be its doing: such a command is only put at
+ * the prompt of the split, for the user to run.
  */
 
 /**
@@ -59,18 +60,24 @@ const SSH: Options = {
 }
 const WSL = opts('', 'du', '', 'distribution user cd shell-type')
 
-/** The words of a plain command line, or null when a shell would do more than split it. */
+/**
+ * The words of a plain command line, or null when a shell would do more than split it, or
+ * when shells disagree on where a word ends: then a word that looks harmless here could be
+ * an option there. So no ' (a letter in cmd), no comma, ^ or %, "quoted text" only at the
+ * end of a word, and \ only before a letter, a digit, _ . or ~ (as in a Windows path).
+ */
 function words(line: string): string[] | null {
   // eslint-disable-next-line no-control-regex
-  if (/[;&|<>`$(){}*?!#\x00-\x1f\x7f-\x9f]/.test(line)) return null
+  if (/[;&|<>`$(){}*?!#,^%'\u2018-\u201f\x00-\x1f\x7f-\x9f]/.test(line)) return null
+  if (/\\(?![\p{L}\p{N}_.~])/u.test(line)) return null
   const out: string[] = []
-  const re = /\s*((?:"[^"]*"|'[^']*'|[^\s"'])+)/gy
+  const re = /\s*(?=\S)([^\s"]*)(?:"([^"]+)")?(?=\s|$)/gy
   let end = 0
   for (let m = re.exec(line); m; m = re.exec(line)) {
-    out.push(m[1].replace(/"([^"]*)"|'([^']*)'/g, (_, a?: string, b?: string) => a ?? b ?? ''))
+    out.push(m[1] + (m[2] ?? ''))
     end = re.lastIndex
   }
-  if (line.slice(end).trim() !== '') return null
+  if (line.slice(end).trim() !== '' || out.some((w) => w.startsWith('@'))) return null
   // A program or file on another computer (\\server\share), or an address of one.
   return out.some((w) => /[\\/]{2}/.test(w)) ? null : out
 }

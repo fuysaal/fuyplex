@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HomePrompt, osc7Host, savedHostOf, typedAfter } from '../../src/renderer/src/sshCommand'
+import { HomePrompt, savedHostOf, typedAfter } from '../../src/renderer/src/sshCommand'
 
 const hosts = [
   { id: '1', name: 'acme' },
@@ -42,46 +42,81 @@ describe('typedAfter', () => {
     expect(type('s', 's', 'x', '\x7f', 'h', ' ', 'ş')).toBe('ssh ş')
     expect(type('s', '\t')).toBeNull()
     expect(type('\x1b[A', 'a')).toBeNull()
+    // Ctrl+Backspace: a letter in some shells, a word in others.
+    expect(type('s', 's', 'h', '\b')).toBeNull()
   })
 })
 
 describe('HomePrompt', () => {
+  const own = 'P;fuyplex=aa11'
+  const started = (): HomePrompt => {
+    const p = new HomePrompt()
+    p.start('aa11')
+    return p
+  }
   it('waits for the prompts of lines sent before the first one', () => {
-    const p = new HomePrompt()
+    const p = started()
     p.ran('cd x\rssh db\r')
-    p.folder('windows')
-    p.folder('windows')
+    p.mark(own)
+    p.mark(own)
     expect(p.at).toBe(false) // ssh runs now
-    p.folder('windows')
+    p.mark(own)
     expect(p.at).toBe(true)
   })
-  it('never takes a server for home when the own shell reports nothing', () => {
-    const p = new HomePrompt()
-    p.ran('\r')
-    for (let i = 0; i < 3; i++) p.folder('server')
+  it('is home only when the shell shows the key of this terminal', () => {
+    const p = started()
     expect(p.at).toBe(false)
+    expect(p.mark(own)).toBe(true)
+    expect(p.at).toBe(true)
+    p.ran('ssh server\r')
+    for (const forged of ['P;fuyplex=', 'P;fuyplex=bb22', 'P;fuyplex=aa11x', 'P', 'A', 'D;0', ''])
+      expect(p.mark(forged), forged).toBe(false)
+    expect(p.at).toBe(false)
+    p.mark(own)
+    expect(p.at).toBe(true)
   })
-  it('is home only at a prompt of the shell that reported first', () => {
+  it('never is home in a shell without a key', () => {
     const p = new HomePrompt()
+    for (const key of [undefined, '']) {
+      p.start(key)
+      expect(p.mark('P;fuyplex=')).toBe(false)
+      expect(p.mark('P;fuyplex=undefined')).toBe(false)
+      expect(p.mark('P;fuyplex=null')).toBe(false)
+      expect(p.at).toBe(false)
+    }
+  })
+  it('a new shell in the same terminal has a key of its own', () => {
+    const p = started()
+    p.mark(own)
+    p.start('cc33')
     expect(p.at).toBe(false)
-    p.folder(osc7Host('file://PC/home/me'))
-    expect(p.at).toBe(true)
-    p.leave()
-    expect(p.at).toBe(false)
-    p.folder(osc7Host('file://server/root'))
-    expect(p.at).toBe(false)
-    p.folder(osc7Host('file://pc/home/me'))
-    expect(p.at).toBe(true)
+    expect(p.mark(own)).toBe(false)
+    expect(p.mark('P;fuyplex=cc33')).toBe(true)
+  })
+  it('is not sure of a prompt while lines sent during a command may still wait', () => {
+    const p = started()
+    p.mark(own)
+    expect(p.sure).toBe(true)
+    p.ran('sleep 5\r')
+    p.ran('ssh server\r') // the shell reads it after the next prompt
+    p.mark(own)
+    expect([p.at, p.sure]).toEqual([true, false])
+    p.ran('exit\r') // typed on the server
+    p.mark(own)
+    expect([p.at, p.sure]).toEqual([true, true])
+    p.ran('sleep 5\rssh server\r')
+    p.mark(own)
+    expect([p.at, p.sure]).toEqual([true, false])
   })
   it('goes on in another window where it was', () => {
-    const a = new HomePrompt()
-    a.folder('pc')
+    const a = started()
+    a.mark(own)
     a.ran('ssh server\r')
     const b = new HomePrompt()
     b.restore(a.save())
-    b.folder('server')
+    expect(b.mark('P;fuyplex=bb22')).toBe(false)
     expect(b.at).toBe(false)
-    b.folder('pc')
+    b.mark(own)
     expect(b.at).toBe(true)
   })
 })

@@ -92,4 +92,27 @@ describe('reopens', () => {
     ])
       expect(reopens(c), c).toBeNull()
   })
+
+  it('leaves alone what shells split into words differently', () => {
+    for (const c of [
+      // cmd: ' is an ordinary character
+      "ssh -i 'k -oProxyCommand=calc srv z' h",
+      "docker exec -it 'web' sh",
+      // \\" is a quote for the program, \\' and \\- for bash
+      'ssh -i \\"a -oProxyCommand=calc srv \\"b',
+      "ssh -i \\' -oProxyCommand=calc srv \\' h",
+      'ssh -J \\-oProxyCommand=calc srv',
+      'ssh -i "a\\" -oProxyCommand=calc srv "b" h',
+      // PowerShell: a word ends after a quote, a comma makes two, “ is a quote
+      'ssh -i "k"-oProxyCommand=calc srv',
+      'ssh -i "a"" b" srv',
+      'ssh -i k,-oProxyCommand=calc srv',
+      'ssh -i \u201ck -oProxyCommand=calc\u201d srv',
+      'ssh @evil srv',
+      // cmd: ^ disappears, %X% is replaced
+      'ssh -J ^-oProxyCommand=calc srv',
+      'ssh -i %X% srv'
+    ])
+      expect(reopens(c), c).toBeNull()
+  })
 })

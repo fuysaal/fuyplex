@@ -152,42 +152,70 @@ test('a typed docker exec: a split opens the same container, and a local shell a
   expect(await lastTerminal()).not.toContain('docker exec')
 })
 
-test('a command the container only shows is not run by a split', async () => {
+// A program in the container claims to be the prompt of the local shell (with every report a
+// prompt makes, the key of the terminal guessed), before or in the middle of what is typed.
+// What is typed there was meant for the container: a split must not run it on this computer.
+const FAKE_PROMPT =
+  (process.platform === 'win32'
+    ? '\\033]9;9;"C:/"\\033\\134'
+    : `\\033]7;file://${os.hostname().toLowerCase()}/tmp\\033\\134`) +
+  '\\033]133;P;fuyplex=0123456789abcdef0123456789abcdef\\007'
+for (const c of [
+  { name: 'docker exec', before: '', typed: 'docker exec -it fuyplex-e2e-none sh' },
+  { name: 'ssh', before: '', typed: 'ssh me@fuyplex-e2e-none.invalid' },
+  { name: 'the end of a line', before: 'echo ', typed: 'ssh -A fuyplex-e2e-none.invalid' }
+])
+  test(`a false prompt in the container: a split does not run ${c.name} here`, async () => {
+    const panes = page.locator('.tab-pane.active .xterm')
+    await page.keyboard.press('ControlOrMeta+T')
+    await expect(panes).toHaveCount(1)
+    await page.waitForTimeout(4000)
+    await page.keyboard.type(`docker exec -it ${NAME} sh`)
+    await page.keyboard.press('Enter')
+    await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+    const input = `printf '${FAKE_PROMPT}1> '; sleep 3; printf '${FAKE_PROMPT}FAKE> '; cat\n`
+    execFileSync(docker!, ['exec', '-i', NAME, 'sh', '-c', 'cat > /tmp/fake'], { input })
+    await page.keyboard.type('clear; sh /tmp/fake\r')
+    await expect.poll(lastTerminal, { timeout: 20000 }).toContain('1>')
+    await page.waitForTimeout(500)
+    await page.keyboard.type(c.before)
+    await expect.poll(lastTerminal, { timeout: 20000 }).toContain('FAKE>')
+    await page.waitForTimeout(300)
+    await page.keyboard.type(c.typed)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(500)
+    await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+    await expect(panes).toHaveCount(2, { timeout: 15000 })
+    // The split is one more shell in the container.
+    await expect.poll(lastTerminal, { timeout: 30000 }).toMatch(/\/ #\s*$/)
+    expect(await lastTerminal()).not.toContain('fuyplex-e2e-none')
+    await page.screenshot({ path: 'test-results/false-prompt-split.png' })
+  })
+
+test('a line typed ahead opens the container: a split does not run what is typed there', async () => {
   const panes = page.locator('.tab-pane.active .xterm')
   await page.keyboard.press('ControlOrMeta+T')
   await expect(panes).toHaveCount(1)
   await page.waitForTimeout(4000)
-  await page.keyboard.type(`docker exec -it ${NAME} sh`)
-  await page.keyboard.press('Enter')
+  await page.keyboard.type(process.platform === 'win32' ? 'ping -n 4 127.0.0.1\r' : 'sleep 3\r')
+  await page.waitForTimeout(700)
+  await page.keyboard.type(`docker exec -it ${NAME} sh\r`)
   await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
-
-  // The program in the container claims to be the prompt of the local shell.
-  const report =
-    process.platform === 'win32' ? ']9;9;"C:/"' : `]7;file://${os.hostname().toLowerCase()}/tmp`
-  const script =
-    `stty raw -echo; printf '\\033${report}\\033\\134'; sleep 1; ` +
-    `printf 'docker exec -it fuyplex-e2e-%s sh' none; sleep 20; stty sane\n`
-  execFileSync(docker!, ['exec', '-i', NAME, 'sh', '-c', 'cat > /tmp/fake'], { input: script })
-  await page.keyboard.type('clear; sh /tmp/fake\r')
-  await page.waitForTimeout(500)
-  // A key that is not text makes Fuyplex read the command from the screen.
-  await page.keyboard.press('ArrowUp')
-  await expect.poll(lastTerminal, { timeout: 20000 }).toContain('fuyplex-e2e-none')
-  await page.keyboard.press('ArrowUp')
-  await page.waitForTimeout(300)
+  await page.keyboard.type('docker exec -it fuyplex-e2e-none sh')
   await page.keyboard.press('Enter')
+  await page.waitForTimeout(500)
   await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(panes).toHaveCount(2, { timeout: 15000 })
-  // Shown at the prompt of the split, and run only once the user presses Enter.
-  await expect.poll(lastTerminal, { timeout: 30000 }).toContain('fuyplex-e2e-none sh')
-  await page.waitForTimeout(3000)
+  await page.waitForTimeout(6000)
   expect(await lastTerminal()).not.toMatch(/No such container/i)
-  await page.screenshot({ path: 'test-results/shown-split.png' })
-  await page.keyboard.press('Enter')
-  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/No such container/i)
+  await page.screenshot({ path: 'test-results/typed-ahead-split.png' })
+})
 
-  // From the history: at the prompt of the split, and still known after a cursor key.
-  await page.waitForTimeout(1000)
+test('a command from the history waits at the prompt of the split', async () => {
+  const panes = page.locator('.tab-pane.active .xterm')
+  await page.keyboard.press('ControlOrMeta+T')
+  await expect(panes).toHaveCount(1)
+  await page.waitForTimeout(4000)
   await page.keyboard.type(`docker exec -it ${NAME} sh\r`)
   await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
   await page.keyboard.type('exit\r')
@@ -196,7 +224,8 @@ test('a command the container only shows is not run by a split', async () => {
   await page.waitForTimeout(1000)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(3000)
-  for (const count of [3, 4]) {
+  // Still known after a cursor key.
+  for (const count of [2, 3]) {
     await page.keyboard.press('ControlOrMeta+Shift+ArrowDown')
     await expect(panes).toHaveCount(count, { timeout: 15000 })
     await expect.poll(lastTerminal, { timeout: 30000 }).toContain(`docker exec -it ${NAME} sh`)

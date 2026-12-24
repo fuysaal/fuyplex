@@ -58,9 +58,12 @@ test.runIf(process.platform === 'win32')(
   async () => {
     const win = process.env.SystemRoot ?? 'C:\\Windows'
     for (const shell of ['powershell.exe', 'cmd.exe']) {
-      const s = createPtySession({ shell, cols: 120, rows: 30, startIn: win })
+      const s = createPtySession({ shell, cols: 120, rows: 30, startIn: win, key: 'aa11' })
       try {
-        const report = new RegExp(`\\x1b\\]9;9;"?${win.replace(/\\/g, '\\\\')}"?\\x1b\\\\`, 'i')
+        const report = new RegExp(
+          `\\x1b\\]9;9;"?${win.replace(/\\/g, '\\\\')}"?\\x1b\\\\[\\s\\S]*\\x1b\\]133;P;fuyplex=aa11(?:\\x1b\\\\|\\x07)`,
+          'i'
+        )
         expect(await until(s, report)).toMatch(report)
       } finally {
         s.close()
@@ -336,6 +339,38 @@ describe('shellIntegration', () => {
     expect(wsl.args).toEqual([])
     expect(wsl.env.WSLENV).toBe('FOO/u:PROMPT_COMMAND')
     expect(shellIntegration('wsl.exe', {}).env.WSLENV).toBe('PROMPT_COMMAND')
+  })
+  test('every reporting shell shows the key of its terminal after the folder', async () => {
+    const { shellIntegration } = await import('../../src/main/sessions/pty')
+    const of = (shell: string, kind?: 'bash' | 'fish'): string => {
+      const r = shellIntegration(shell, {}, null, { kind, key: 'aa11' })
+      return [...r.args, r.env.PROMPT ?? '', r.env.PROMPT_COMMAND ?? ''].join(' ')
+    }
+    for (const text of [
+      of('pwsh.exe'),
+      of('powershell.exe'),
+      of('cmd.exe'),
+      of('/usr/bin/fish', 'fish')
+    ]) {
+      expect(text).toContain(']133;P;fuyplex=aa11')
+      expect(text.indexOf('fuyplex=aa11')).toBeGreaterThan(text.search(/\]9;9;|\]7;/))
+    }
+    // bash passes PROMPT_COMMAND on to every program: the key comes apart and stays in bash.
+    for (const [shell, kind] of [
+      ['C:\\Program Files\\Git\\bin\\bash.exe', undefined],
+      ['wsl.exe', undefined],
+      ['/bin/bash', 'bash']
+    ] as const) {
+      const { env } = shellIntegration(shell, {}, null, { kind, key: 'aa11' })
+      expect(env.FUY_PROMPT_KEY).toBe('aa11')
+      expect(env.PROMPT_COMMAND).not.toContain('aa11')
+      expect(env.PROMPT_COMMAND).toMatch(/\]7;.*export -n FUY_PROMPT_KEY.*\]133;P;fuyplex=%s/)
+      if (shell === 'wsl.exe') expect(env.WSLENV).toBe('PROMPT_COMMAND:FUY_PROMPT_KEY')
+    }
+    // The start-up files of zsh are shared by its terminals: the key comes apart.
+    expect(shellIntegration('/bin/zsh', {}, null, { kind: 'zsh', key: 'aa11' }).env).toMatchObject({
+      FUY_PROMPT_KEY: 'aa11'
+    })
   })
   test('System32 bash.exe and unknown shells get nothing', async () => {
     const { shellIntegration } = await import('../../src/main/sessions/pty')

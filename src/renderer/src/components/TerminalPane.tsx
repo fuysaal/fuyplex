@@ -347,8 +347,6 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       marks.finished(guessed)
       promptSeen = true
       promptAt = null
-      typedLine = ahead ? null : ''
-      manyLines = false
       if (logged !== null) {
         if (loggedAt) commandLog.rename(logged, commandAt(loggedAt))
         commandLog.finish(logged, Date.now(), exit)
@@ -368,6 +366,12 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         body: `After ${took}${exit !== null ? ` (exit code ${exit})` : ''}`
       })
     }
+    /** The local shell itself shows its prompt: nothing a server prints gets here. */
+    const homePrompt = (): void => {
+      typedLine = ahead ? null : ''
+      manyLines = false
+      atHome()
+    }
     const oscs = [
       t.parser.registerOscHandler(9, (data) => {
         const m = parseOsc9(data)
@@ -375,9 +379,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         else if (m?.kind === 'cwd') {
           cwd = m.path
           integrated = true
-          home.folder('windows')
           prompt()
-          atHome()
         } else if (m) signal({ kind: 'progress', state: m.state, value: m.value })
         return true
       }),
@@ -386,10 +388,8 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         if (p !== null) {
           cwd = p
           integrated = true
-          home.folder(osc7Host(data))
           if (sessionId) terminalFolder.report(sessionId, osc7Host(data), p)
           prompt()
-          atHome()
         }
         return true
       }),
@@ -397,6 +397,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       t.parser.registerOscHandler(133, (data) => {
         const d = /^D(?:;(-?\d+))?/.exec(data)
         integrated = true
+        if (home.mark(data)) homePrompt()
         if (d) home.leave()
         if (d) prompt(d[1] !== undefined ? Number(d[1]) : null)
         else if (data.startsWith('A')) promptSeen = true
@@ -651,7 +652,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
           return
         }
         const opens = command === null ? null : reopens(command)
-        if (opens !== null) inside = { command: opens, cwd, typed: typedLine !== null }
+        if (opens !== null) inside = { command: opens, cwd, typed: typedLine !== null && home.sure }
       }
       if (typed) {
         again = null
@@ -870,7 +871,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
 
     const start = (): void => {
       starting = true
-      const created: Promise<{ id: string; shell?: string }> =
+      const created: Promise<{ id: string; shell?: string; promptKey?: string }> =
         spec.kind === 'attach'
           ? window.fuyplex.attachListener(spec.connId, t.cols, t.rows)
           : spec.kind === 'container'
@@ -904,6 +905,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
           }
           restoredText.done(id)
           shell = res.shell
+          home.start(res.promptKey)
           if (spec.kind === 'local' && window.fuyplex.windowsBuild !== null) widthsFor(res.shell)
           attach(sid)
           if (res.shell) latest.current.onShell?.(res.shell)

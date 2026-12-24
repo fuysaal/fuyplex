@@ -6,7 +6,8 @@
 /** What the user typed since the prompt, or null once a key edited it in an unknown way. */
 export function typedAfter(line: string | null, data: string): string | null {
   if (line === null) return null
-  if (data === '\x7f' || data === '\b') return [...line].slice(0, -1).join('')
+  // Not \b (Ctrl+Backspace): PowerShell deletes a word with it, other shells a letter.
+  if (data === '\x7f') return [...line].slice(0, -1).join('')
   // eslint-disable-next-line no-control-regex
   return /[\x00-\x1f\x7f-\x9f]/.test(data) ? null : line + data
 }
@@ -35,48 +36,73 @@ export function savedHostOf<T extends { name: string }>(
 }
 
 /** What a HomePrompt knows, to continue in another window. */
-export type HomeState = { home: string | null; early: number; ranEarly: boolean; at: boolean }
+export type HomeState = {
+  key: string | null
+  seen: boolean
+  early: number
+  away: boolean
+  at: boolean
+}
 
-/** Follows folder reports to know whether the prompt is the local shell's own. */
+/**
+ * Knows whether the prompt is the local shell's own: with every prompt that shell shows the
+ * key of this terminal (OSC 133;P;fuyplex=<key>). A server or container never gets the key,
+ * so whatever it prints is not taken for the local prompt.
+ */
 export class HomePrompt {
-  private home: string | null = null
-  /** Lines sent before the first report: their prompts still have to come. */
+  private key: string | null = null
+  private seen = false
+  /** Lines sent before the first prompt: their prompts still have to come. */
   private early = 0
-  private ranEarly = false
+  /** Lines were sent while a command ran: the shell may still read them, after a prompt. */
+  private away = false
   /** The last thing seen is a prompt of the shell this terminal started. */
   at = false
 
+  /** A new shell, with the key it was given (none: it does not report its prompts). */
+  start(key: string | undefined): void {
+    this.key = key || null
+    this.seen = false
+    this.early = 0
+    this.away = false
+    this.at = false
+  }
+
+  /** At the prompt, and no line sent earlier can have started something since. */
+  get sure(): boolean {
+    return this.at && !this.away
+  }
+
   save(): HomeState {
-    return { home: this.home, early: this.early, ranEarly: this.ranEarly, at: this.at }
+    return { key: this.key, seen: this.seen, early: this.early, away: this.away, at: this.at }
   }
 
   restore(s: HomeState): void {
-    this.home = s.home
+    this.key = s.key
+    this.seen = s.seen
     this.early = s.early
-    this.ranEarly = s.ranEarly
+    this.away = s.away
     this.at = s.at
   }
 
-  /** `from`: host of an OSC 7 report, or 'windows' for OSC 9;9. */
-  folder(from: string): void {
-    if (this.home === null) {
-      // A shell that reports nothing, then ssh: this first report may be the server's.
-      if (this.ranEarly && from !== 'windows') return
-      this.home = from
-    }
-    this.at = from === this.home && this.early === 0
+  /** An OSC 133 report; true when it is a prompt of the local shell. */
+  mark(data: string): boolean {
+    if (this.key === null || data !== `P;fuyplex=${this.key}`) return false
+    this.seen = true
+    this.at = this.early === 0
     if (this.early > 0) this.early--
+    return true
   }
 
   /** Text with line breaks went to the shell: what it starts may be another machine's shell. */
   ran(text: string): void {
+    const lines = text.split('\r').length - 1
+    this.away = !this.at || lines > 1
     this.at = false
-    if (this.home !== null) return
-    this.ranEarly = true
-    this.early += text.split('\r').length - 1
+    if (!this.seen) this.early += lines
   }
 
-  /** A command started or ended; the shell's folder report says whose prompt comes next. */
+  /** A command started or ended; the key says whose prompt comes next. */
   leave(): void {
     this.at = false
   }
