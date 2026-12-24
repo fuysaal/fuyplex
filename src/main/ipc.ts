@@ -727,6 +727,7 @@ export function registerIpc({
   ipcMain.handle(IPC.listenerUpgrade, (_e, p: unknown) => {
     if (!isObj(p) || typeof p.sessionId !== 'string' || !isDim(p.cols) || !isDim(p.rows))
       throw new Error('INVALID_ARGS')
+    if (!loadSettings(app.getPath('userData')).listenerEnabled) throw new Error('FEATURE_OFF')
     if (!manager.has(p.sessionId)) throw new Error('NOT_READY')
     const { spawn, settle } = upgradeCommands(p.cols, p.rows)
     manager.write(p.sessionId, spawn + '\n')

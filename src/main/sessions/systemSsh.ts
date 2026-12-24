@@ -24,6 +24,7 @@ import type { SFTPWrapper } from 'ssh2'
 import type * as NodePty from 'node-pty'
 import type { AuthKind, Forward, ProxySpec } from '../../shared/types'
 import type { AuthPrompt } from '../../shared/types'
+import { pathDirs } from '../programPath'
 import type { Session } from './types'
 import { startInCommand } from './ssh'
 
@@ -149,9 +150,9 @@ export function findSshExe(env: NodeJS.ProcessEnv = process.env): string | null 
   const root = env.SystemRoot ?? 'C:\\Windows'
   const own = path.win32.join(root, 'System32', 'OpenSSH', 'ssh.exe')
   if (fs.existsSync(own)) return own
-  for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter)) {
+  for (const dir of pathDirs(env)) {
     const p = path.join(dir, process.platform === 'win32' ? 'ssh.exe' : 'ssh')
-    if (dir && fs.existsSync(p)) return p
+    if (fs.existsSync(p)) return p
   }
   return null
 }

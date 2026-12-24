@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { extname, join, win32 } from 'node:path'
@@ -6,6 +6,7 @@ import type * as NodePty from 'node-pty'
 import type { Session } from './types'
 import { createElevatedSession, type ElevatedDeps } from './elevatedPty'
 import { localPath } from './localPath'
+import { fileExists, pathDirs, requireProgram } from '../programPath'
 import { isAbsoluteWinPath } from '../../shared/keyPath'
 import { psQuote } from '../../shared/psQuote'
 import type { ShellInfo, ShellKind } from '../../shared/types'
@@ -21,20 +22,6 @@ import {
 const IS_WIN = process.platform === 'win32'
 
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
-
-/**
- * existsSync, plus Microsoft Store app aliases (WindowsApps\pwsh.exe): they
- * are reparse points that stat cannot open (EACCES) but lstat sees.
- */
-export function fileExists(p: string): boolean {
-  if (existsSync(p)) return true
-  try {
-    lstatSync(p)
-    return true
-  } catch {
-    return false
-  }
-}
 
 /**
  * Loading node-pty loads a platform-native binary. Keep pure shell discovery
@@ -115,7 +102,7 @@ export function which(
   // semicolon-delimited regardless of the host process' path.delimiter.
   const pathValue = env.PATH ?? env.Path ?? ''
   const isWindowsPath = pathValue.includes(';') || /^[A-Za-z]:[\\/]/.test(pathValue)
-  const dirs = pathValue.split(isWindowsPath ? ';' : ':').filter(Boolean)
+  const dirs = pathDirs(env, isWindowsPath)
   const exts = extname(exe)
     ? ['']
     : ['', ...(env.PATHEXT || DEFAULT_PATHEXT).split(';').filter(Boolean)]
@@ -123,31 +110,6 @@ export function which(
     const joinExecutable = /\\/.test(d) ? win32.join : join
     return exts.some((x) => exists(joinExecutable(d, exe + x)))
   })
-}
-
-/**
- * The full path node-pty gets for a bare program name ("wsl.exe"). node-pty refuses a bare
- * name that also exists in Fuyplex's own working folder ("File not found"): with Fuyplex
- * started in System32 neither WSL nor cmd opened. Windows itself would look in that folder
- * before PATH, so a full path also keeps a program planted there from being run. System32
- * comes first, as Windows does it: another wsl.exe or bash.exe on PATH does not replace it.
- */
-export function programPath(
-  exe: string,
-  env: Record<string, string | undefined> = process.env,
-  exists: (p: string) => boolean = fileExists,
-  win: boolean = IS_WIN
-): string {
-  if (!win || /[\\/]/.test(exe)) return exe
-  const root = env.SystemRoot ?? env.WINDIR ?? 'C:\\Windows'
-  const dirs = (env.PATH ?? env.Path ?? '')
-    .split(';')
-    .map((d) => d.trim().replace(/^"(.*)"$/, '$1'))
-    .filter((d) => isAbsoluteWinPath(d))
-  const names = extname(exe) ? [exe] : [`${exe}.exe`]
-  for (const d of [win32.join(root, 'System32'), ...dirs])
-    for (const n of names) if (exists(win32.join(d, n))) return win32.join(d, n)
-  return exe
 }
 
 /** Preferred shell is usable: on PATH (extensions aware) or an existing absolute path. */
@@ -172,7 +134,7 @@ const ask: AskFn = (exe, args) =>
   new Promise((done) => {
     const o = { windowsHide: true, timeout: 4000, maxBuffer: 1024 * 1024, encoding: 'buffer' }
     try {
-      execFile(exe, args, o as { encoding: 'buffer' }, (err, out) =>
+      execFile(requireProgram(exe), args, o as { encoding: 'buffer' }, (err, out) =>
         done(err ? null : decodeOutput(out))
       )
     } catch {
@@ -295,7 +257,7 @@ export function detectShells(
   // WSL: one entry per distribution; "wsl" (the default one) keeps its shortcut.
   const hasWsl = whichFn('wsl.exe') || exists(wslExe)
   if (hasWsl) {
-    const distros = wslDistros(run, whichFn('wsl.exe') ? 'wsl.exe' : wslExe)
+    const distros = wslDistros(run, exists(wslExe) ? wslExe : 'wsl.exe')
     if (distros.length === 0) {
       candidates.push({
         id: 'wsl',
@@ -792,7 +754,7 @@ export function createPtySession(opts: {
     )
     return Object.assign(session, { fileOf })
   }
-  const pty = loadNodePty().spawn(programPath(opts.shell), args, {
+  const pty = loadNodePty().spawn(requireProgram(opts.shell), args, {
     name: 'xterm-256color',
     cols: opts.cols,
     rows: opts.rows,

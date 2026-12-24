@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
+import { systemTool } from '../programPath'
 import type { ShellKind } from '../../shared/types'
 
 /** How long WSL may take to translate a path (it may have to start first). */
@@ -21,7 +22,7 @@ export interface PathContext {
 const runWsl = (args: string[]): Promise<string> =>
   new Promise((resolve, reject) => {
     execFile(
-      'wsl.exe',
+      systemTool('wsl.exe'),
       args,
       { encoding: 'utf8', timeout: WSL_WAIT_MS, windowsHide: true },
       (err, out) => (err ? reject(err) : resolve(out))

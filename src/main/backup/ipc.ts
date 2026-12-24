@@ -14,6 +14,7 @@ import {
   type ImportRequest,
   type ImportResult
 } from '../../shared/backup'
+import { systemTool } from '../programPath'
 import { loadKeybindings, loadSettings } from '../store/settings'
 import { writeJsonAtomic } from '../store/jsonFile'
 import { installedShells, isImportableShell } from '../sessions/pty'
@@ -157,7 +158,7 @@ function fromForeign(foreign: Foreign): Pending {
 function regQuery(): Promise<string> {
   return new Promise((resolve) => {
     execFile(
-      'reg.exe',
+      systemTool('reg.exe'),
       ['query', 'HKCU\\Software\\SimonTatham\\PuTTY\\Sessions', '/s'],
       { windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
       (err, out) => resolve(err ? '' : out)

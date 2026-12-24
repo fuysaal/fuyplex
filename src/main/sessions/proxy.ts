@@ -1,6 +1,7 @@
 import net from 'node:net'
 import { spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
+import { requireProgram } from '../programPath'
 import type { ProxySpec } from '../../shared/types'
 
 /**
@@ -162,7 +163,10 @@ export function commandStream(command: string, host: string, port: number): Dupl
   const [exe, ...args] = expandCommand(splitCommand(command), host, port)
   if (!exe) throw new Error('empty proxy command')
   // Started directly (no shell), so the server name cannot add commands.
-  const child = spawn(exe, args, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  const child = spawn(requireProgram(exe), args, {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true
+  })
   const d = Duplex.from({ readable: child.stdout, writable: child.stdin })
   child.once('error', (e) => d.destroy(e))
   child.once('exit', () => d.push(null))

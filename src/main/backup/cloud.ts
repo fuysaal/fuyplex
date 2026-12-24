@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { CloudProvider, CloudRequest } from '../../shared/backup'
+import { pathDirs } from '../programPath'
 import type { Foreign } from './foreign'
 import { blankHost, type PortableHost } from './portable'
 
@@ -96,7 +97,7 @@ export function findCloudCli(
     }
   }
   const dirs = [
-    ...(env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean),
+    ...pathDirs(env, win),
     ...(win
       ? [
           path.join(pf, 'Amazon', 'AWSCLIV2'),
