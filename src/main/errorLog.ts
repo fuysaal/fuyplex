@@ -1,10 +1,11 @@
 /**
  * Local error report (Settings > General: "Keep a local error report"). Errors of the
  * app itself are written to errors.log in the profile folder so the user can send them
- * to support; Fuyplex never sends them anywhere. Terminal text, host names and file
- * contents are never recorded, and secrets and the user's folder are masked.
+ * to support; Fuyplex never sends them anywhere. Terminal text and file contents are
+ * never recorded; secrets, server names, addresses and the user's folder are masked.
  */
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { redact } from '../shared/redact'
@@ -23,17 +24,49 @@ export interface ErrorEntry {
 const MAX_MESSAGE = 1000
 const MAX_STACK = 4000
 
-/** Message and stack without secrets, and with the home folder as %USERPROFILE%. */
+const ADDRESS = '[address]'
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Masks where the user connects to: `names` (the saved servers), addresses and URLs. */
+export function maskServers(text: string, names: readonly string[] = []): string {
+  let s = text
+    // Web and server addresses, with a user name or password in them.
+    .replace(
+      /\b((?:https?|wss?|ssh|sftp|ftp|socks\w*|rdp|vnc|telnet):\/\/)[^\s/'"<>)]+/gi,
+      `$1${ADDRESS}`
+    )
+    // "getaddrinfo ENOTFOUND db.example", "connect ECONNREFUSED 10.0.0.5:22"
+    .replace(
+      /\b((?:getaddrinfo|getnameinfo|query\w*|connect|bind|listen) E[A-Z_]+ )[^\s,;)]+/g,
+      `$1${ADDRESS}`
+    )
+    .replace(/(?<![\w.+/\\-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*/g, ADDRESS)
+  for (const n of [...new Set(names)].sort((a, b) => b.length - a.length))
+    if (n.length > 2)
+      s = s.replace(new RegExp(`(?<![\\w.-])${escapeRe(n)}(?![\\w-])`, 'gi'), ADDRESS)
+  return s
+    .replace(/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)/g, (m) =>
+      net.isIPv4(m) ? ADDRESS : m
+    )
+    .replace(/(?<![\w:.])[\da-f:][\da-f:.]*:[\da-f:.]*[\da-f](?![\w:])/gi, (m) =>
+      net.isIPv6(m) || net.isIPv6(m.replace(/:\d+$/, '')) ? ADDRESS : m
+    )
+}
+
+/** Message and stack without secrets and server names, and with the home folder as %USERPROFILE%. */
 export function cleanError(
   e: { message?: unknown; stack?: unknown },
-  home: string = os.homedir()
+  home: string = os.homedir(),
+  names: readonly string[] = []
 ): { message: string; stack?: string } {
   const tidy = (v: unknown, max: number): string => {
-    let s = typeof v === 'string' ? v : String(v ?? '')
+    // Far more than is kept, so that a huge text cannot keep the patterns busy.
+    let s = (typeof v === 'string' ? v : String(v ?? '')).slice(0, max * 5)
     if (home) s = s.split(home).join('%USERPROFILE%')
     // Forward-slash form too (file:// URLs, Chromium stacks).
     if (home) s = s.split(home.replace(/\\/g, '/')).join('%USERPROFILE%')
-    return redact(s).text.slice(0, max)
+    return redact(maskServers(s, names)).text.slice(0, max)
   }
   const message = tidy(e.message, MAX_MESSAGE) || 'unknown error'
   const stack = typeof e.stack === 'string' && e.stack ? tidy(e.stack, MAX_STACK) : undefined
@@ -44,6 +77,8 @@ export class ErrorLog {
   private readonly file: string
   private readonly old: string
   private last: ErrorEntry | null = null
+  /** The saved servers' addresses, to mask them. */
+  servers: () => string[] = () => []
 
   constructor(
     dir: string,
@@ -63,7 +98,7 @@ export class ErrorLog {
         typeof err === 'object' && err !== null
           ? (err as { message?: unknown; stack?: unknown })
           : { message: err }
-      const c = cleanError(e)
+      const c = cleanError(e, os.homedir(), this.servers())
       const last = this.last
       if (last && last.source === source && last.message === c.message) {
         last.repeats = (last.repeats ?? 0) + 1
@@ -122,7 +157,11 @@ export class ErrorLog {
 
   /** Plain text for support: the app and system, then the newest errors. */
   report(about: { version: string; os: string; electron: string }, max = 100): string {
-    const list = this.entries().slice(-max)
+    // Again here: versions up to 0.9.7 kept server names, and servers are added later.
+    const names = this.servers()
+    const list = this.entries()
+      .slice(-max)
+      .map((e) => ({ ...e, ...cleanError(e, os.homedir(), names) }))
     const lines = [
       `Fuyplex ${about.version} error report`,
       `System: ${about.os} · Electron ${about.electron}`,

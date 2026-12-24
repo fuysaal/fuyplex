@@ -3,6 +3,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
+import { systemTool } from '../programPath'
 import { policy } from '../policy'
 import { IPC } from '../../shared/ipc'
 import {
@@ -122,7 +123,7 @@ function peInfo(file: string): Promise<PeInfo> {
   )
   return new Promise((resolve, reject) => {
     execFile(
-      'powershell.exe',
+      systemTool('powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command', script],
       { env: { ...env, FUYPLEX_UPDATE_FILE: file }, windowsHide: true, timeout: 30_000 },
       (err, out) => {

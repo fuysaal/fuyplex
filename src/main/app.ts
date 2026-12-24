@@ -126,6 +126,7 @@ if (!app.requestSingleInstanceLock()) {
       path.join(app.getPath('userData'), 'master.json')
     )
     const hosts = new HostStore(path.join(app.getPath('userData'), 'hosts.json'), vault)
+    errorLog.servers = () => hosts.list().map((h) => h.host)
     // 1Password / Bitwarden / KeePassXC: unlocks are kept in memory only.
     const managers = new PasswordManagers({
       exists: fs.existsSync,

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { VAULT_TOOLS, type VaultKind } from '../../shared/vault'
+import { pathDirs } from '../programPath'
 import type { RunResult, ToolCommand } from './index'
 
 /** Usual install places besides PATH (an app started from the Start menu has a short PATH). */
@@ -58,8 +59,7 @@ export function findTool(
 ): ToolCommand | null {
   const exe = VAULT_TOOLS[kind].exe
   const exts = process.platform === 'win32' ? ['.exe', '.cmd'] : ['']
-  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter((d) => d.trim() !== '')
-  for (const dir of dirs)
+  for (const dir of pathDirs(env))
     for (const ext of exts) {
       const c = asCommand(path.join(dir, exe + ext))
       if (c) return c

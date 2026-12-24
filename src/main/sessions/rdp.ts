@@ -1,8 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { systemTool } from '../programPath'
 import { testHooksAllowed } from '../testHooks'
 import { readJsonSafe, writeJsonAtomic } from '../store/jsonFile'
+import { loadNodePty } from './pty'
 
 /**
  * RDP opens the Windows client (mstsc.exe) instead of embedding a viewer:
@@ -12,6 +14,8 @@ import { readJsonSafe, writeJsonAtomic } from '../store/jsonFile'
  * (TERMSRV/<host>) that is removed when mstsc exits. A credential the user
  * saved themselves is never overwritten or removed.
  */
+
+const CMDKEY = systemTool('cmdkey.exe')
 
 export interface RdpTarget {
   host: string
@@ -24,6 +28,8 @@ export interface RdpDeps {
   /** Folder for temporary .rdp files. */
   dir: string
   run(cmd: string, args: string[]): Promise<{ code: number; stdout: string }>
+  /** Adds the temporary Windows credential; false when Windows did not take it. */
+  addCredential(target: string, username: string, password: string): Promise<boolean>
   /** Full path of mstsc.exe, or null when Remote Desktop Connection is not installed. */
   client(): string | null
   launch(cmd: string, args: string[]): Pick<ChildProcess, 'on' | 'once'>
@@ -57,6 +63,9 @@ export function rdpFile(t: RdpTarget): string {
 }
 
 const SAFE = /^[^\r\n\0"]*$/
+/** cmdkey reads the password from its console: a control character would edit the line. */
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/
 
 export function isValidRdpTarget(t: RdpTarget): boolean {
   return (
@@ -64,7 +73,7 @@ export function isValidRdpTarget(t: RdpTarget): boolean {
     !/\s/.test(t.host) &&
     SAFE.test(t.host) &&
     SAFE.test(t.username) &&
-    (t.password === null || !/[\r\n\0]/.test(t.password))
+    (t.password === null || !CONTROL.test(t.password))
   )
 }
 
@@ -76,7 +85,7 @@ export async function openRdp(t: RdpTarget, deps: RdpDeps): Promise<void> {
   const target = `TERMSRV/${t.host}`
   let addedCredential = false
   if (t.password !== null && t.username !== '') {
-    const existing = await deps.run('cmdkey.exe', [`/list:${target}`])
+    const existing = await deps.run(CMDKEY, [`/list:${target}`])
     // The header line ("Currently stored credentials for TERMSRV/x:", localised) names
     // the target too; a stored entry adds a second mention. Language independent.
     const mentions = existing.stdout.toLowerCase().split(target.toLowerCase()).length - 1
@@ -85,12 +94,8 @@ export async function openRdp(t: RdpTarget, deps: RdpDeps): Promise<void> {
     const hasOwn = mentions >= 2 && !ours
     if (!hasOwn) {
       deps.ledger.add(target)
-      const r = await deps.run('cmdkey.exe', [
-        `/generic:${target}`,
-        `/user:${t.username}`,
-        `/pass:${t.password}`
-      ])
-      if (r.code !== 0) throw new Error('RDP_FAILED')
+      const added = await deps.addCredential(target, t.username, t.password).catch(() => false)
+      if (!added) throw new Error('RDP_FAILED')
       addedCredential = true
     }
   }
@@ -107,7 +112,7 @@ export async function openRdp(t: RdpTarget, deps: RdpDeps): Promise<void> {
     }
     if (addedCredential) {
       void deps
-        .run('cmdkey.exe', [`/delete:${target}`])
+        .run(CMDKEY, [`/delete:${target}`])
         .then(() => deps.ledger.remove(target))
         .catch(() => {})
     }
@@ -142,7 +147,7 @@ export function findMstsc(): string | null {
 /** Removes every credential Fuyplex added; run at start-up and on quit. */
 export async function cleanupRdpCredentials(deps: Pick<RdpDeps, 'run' | 'ledger'>): Promise<void> {
   for (const target of deps.ledger.list()) {
-    await deps.run('cmdkey.exe', [`/delete:${target}`]).catch(() => undefined)
+    await deps.run(CMDKEY, [`/delete:${target}`]).catch(() => undefined)
     deps.ledger.remove(target)
   }
 }
@@ -167,11 +172,50 @@ export function fileLedger(file: string): RdpDeps['ledger'] {
   }
 }
 
+/** How long cmdkey may take to ask for the password and store it. */
+const CMDKEY_WAIT_MS = 15_000
+
+/**
+ * cmdkey gets the password as the answer to its own question, on a hidden console. In its
+ * arguments every program of this user could read it, and process logs would keep it.
+ */
+export function addCredential(
+  target: string,
+  username: string,
+  password: string
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    // Wide, so that the question (it names user and server) stays on one line.
+    const pty = loadNodePty().spawn(CMDKEY, [`/generic:${target}`, `/user:${username}`, '/pass'], {
+      cols: 1000,
+      rows: 10
+    })
+    let asked = ''
+    let answered = false
+    const timer = setTimeout(() => pty.kill(), CMDKEY_WAIT_MS)
+    pty.onData((d) => {
+      if (answered) return
+      asked += d
+      // The question is in the language of Windows; the name of the credential is not.
+      // The window title (OSC) is not the question.
+      // eslint-disable-next-line no-control-regex
+      if (!asked.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, '').includes(target)) return
+      answered = true
+      pty.write(password + '\r')
+    })
+    pty.onExit((e) => {
+      clearTimeout(timer)
+      resolve(answered && e.exitCode === 0)
+    })
+  })
+}
+
 export function windowsRdpDeps(dir: string, ledgerFile: string): RdpDeps {
   return {
     dir,
     ledger: fileLedger(ledgerFile),
     client: findMstsc,
+    addCredential,
     run: (cmd, args) =>
       new Promise((resolve) => {
         execFile(cmd, args, { windowsHide: true }, (err, stdout) => {

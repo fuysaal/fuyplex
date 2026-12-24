@@ -1,8 +1,10 @@
 import { EventEmitter } from 'node:events'
+import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 import {
+  addCredential,
   cleanupRdpCredentials,
   isValidRdpTarget,
   openRdp,
@@ -10,6 +12,9 @@ import {
   rdpFile,
   type RdpDeps
 } from '../../src/main/sessions/rdp'
+import { systemTool } from '../../src/main/programPath'
+
+const CMDKEY = systemTool('cmdkey.exe')
 
 const NONE_LIST = 'Currently stored credentials for TERMSRV/desk:\r\n\r\n* NONE *\r\n'
 const HAS_LIST =
@@ -18,7 +23,7 @@ const HAS_LIST =
 function fakeDeps(
   list: string,
   recorded: string[] = [],
-  { noClient = false, spawnError = null as Error | null } = {}
+  { noClient = false, spawnError = null as Error | null, credentialFails = false } = {}
 ): RdpDeps & {
   calls: string[][]
   files: Map<string, string>
@@ -48,6 +53,10 @@ function fakeDeps(
       calls.push([cmd, ...args])
       return { code: 0, stdout: args[0].startsWith('/list') ? list : '' }
     },
+    addCredential: async (...a) => {
+      calls.push(['add', ...a])
+      return !credentialFails
+    },
     client: () => (noClient ? null : 'mstsc.exe'),
     launch: (cmd, args) => {
       calls.push([cmd, ...args])
@@ -60,6 +69,27 @@ function fakeDeps(
 }
 
 const target = { host: 'desk', port: 3389, username: 'me', password: 'pw' }
+
+test('the password is in no command line', async () => {
+  const d = fakeDeps(NONE_LIST)
+  await openRdp({ ...target, password: 'S3cret-pw' }, d)
+  d.child.emit('exit', 0)
+  await expect.poll(() => d.recorded).toEqual([])
+  expect(d.calls.filter((c) => c[0] !== 'add' && c.join(' ').includes('S3cret-pw'))).toEqual([])
+})
+
+test('Windows does not take the credential: a clear error, and it is still cleaned up later', async () => {
+  const d = fakeDeps(NONE_LIST, [], { credentialFails: true })
+  await expect(openRdp(target, d)).rejects.toThrow('RDP_FAILED')
+  expect(d.calls.some((c) => c[0] === 'mstsc.exe')).toBe(false)
+  expect(d.recorded).toEqual(['TERMSRV/desk'])
+})
+
+test('a password with control characters is refused', () => {
+  for (const c of ['\r', '\n', '\0', '\b', '\x1b', '\x7f'])
+    expect(isValidRdpTarget({ ...target, password: `a${c}b` })).toBe(false)
+  expect(isValidRdpTarget({ ...target, password: ' ö ş "%!^&|<> 😀 ' })).toBe(true)
+})
 
 test('address and .rdp file', () => {
   expect(rdpAddress('desk', 3389)).toBe('desk')
@@ -80,27 +110,25 @@ test('rejects values that could inject .rdp lines', () => {
 test('a saved password becomes a temporary credential removed when mstsc exits', async () => {
   const d = fakeDeps(NONE_LIST)
   await openRdp(target, d)
-  expect(d.calls).toContainEqual(['cmdkey.exe', '/generic:TERMSRV/desk', '/user:me', '/pass:pw'])
+  expect(d.calls).toContainEqual(['add', 'TERMSRV/desk', 'me', 'pw'])
   const launch = d.calls.find((c) => c[0] === 'mstsc.exe')!
   expect(d.files.get(launch[1])?.startsWith('﻿')).toBe(true)
   d.child.emit('exit', 0)
   expect(d.files.size).toBe(0)
-  await expect.poll(() => d.calls.at(-1)).toEqual(['cmdkey.exe', '/delete:TERMSRV/desk'])
+  await expect.poll(() => d.calls.at(-1)).toEqual([CMDKEY, '/delete:TERMSRV/desk'])
 })
 
 test('a credential the user saved is never overwritten or deleted', async () => {
   const d = fakeDeps(HAS_LIST)
   await openRdp(target, d)
   d.child.emit('exit', 0)
-  expect(d.calls.filter((c) => c[0] === 'cmdkey.exe').map((c) => c[1])).toEqual([
-    '/list:TERMSRV/desk'
-  ])
+  expect(d.calls.filter((c) => c[0] === CMDKEY).map((c) => c[1])).toEqual(['/list:TERMSRV/desk'])
 })
 
 test('without a saved password mstsc asks; no credential is touched', async () => {
   const d = fakeDeps(NONE_LIST)
   await openRdp({ ...target, password: null }, d)
-  expect(d.calls.filter((c) => c[0] === 'cmdkey.exe')).toEqual([])
+  expect(d.calls.filter((c) => c[0] === CMDKEY)).toEqual([])
   expect(d.calls.some((c) => c[0] === 'mstsc.exe')).toBe(true)
 })
 
@@ -115,17 +143,17 @@ test('the temporary credential is recorded until it is removed', async () => {
 test("a credential left by a crash is Fuyplex's: refreshed with the current password and removed", async () => {
   const d = fakeDeps(HAS_LIST, ['TERMSRV/desk'])
   await openRdp(target, d)
-  expect(d.calls).toContainEqual(['cmdkey.exe', '/generic:TERMSRV/desk', '/user:me', '/pass:pw'])
+  expect(d.calls).toContainEqual(['add', 'TERMSRV/desk', 'me', 'pw'])
   d.child.emit('exit', 0)
-  await expect.poll(() => d.calls.at(-1)).toEqual(['cmdkey.exe', '/delete:TERMSRV/desk'])
+  await expect.poll(() => d.calls.at(-1)).toEqual([CMDKEY, '/delete:TERMSRV/desk'])
 })
 
 test('startup and quit remove every recorded credential', async () => {
   const d = fakeDeps(NONE_LIST, ['TERMSRV/a', 'TERMSRV/b'])
   await cleanupRdpCredentials(d)
   expect(d.calls).toEqual([
-    ['cmdkey.exe', '/delete:TERMSRV/a'],
-    ['cmdkey.exe', '/delete:TERMSRV/b']
+    [CMDKEY, '/delete:TERMSRV/a'],
+    [CMDKEY, '/delete:TERMSRV/b']
   ])
   expect(d.recorded).toEqual([])
 })
@@ -141,6 +169,21 @@ test('a client that cannot start is reported and the credential is removed', asy
   const d = fakeDeps(NONE_LIST, [], { spawnError: new Error('ENOENT') })
   await expect(openRdp(target, d)).rejects.toThrow('RDP_FAILED')
   expect(d.files.size).toBe(0)
-  await expect.poll(() => d.calls.at(-1)).toEqual(['cmdkey.exe', '/delete:TERMSRV/desk'])
+  await expect.poll(() => d.calls.at(-1)).toEqual([CMDKEY, '/delete:TERMSRV/desk'])
   await expect.poll(() => d.recorded).toEqual([])
 })
+
+test.runIf(process.platform === 'win32')(
+  'the real cmdkey takes the password from its console',
+  async () => {
+    const name = 'TERMSRV/fuyplex-test-probe.invalid'
+    const cmdkey = (arg: string): string => execFileSync(CMDKEY, [arg], { encoding: 'latin1' })
+    try {
+      expect(await addCredential(name, 'probe', ' p"%^&|ö ')).toBe(true)
+      expect(cmdkey(`/list:${name}`).split(name).length - 1).toBeGreaterThanOrEqual(2)
+    } finally {
+      cmdkey(`/delete:${name}`)
+    }
+  },
+  20_000
+)

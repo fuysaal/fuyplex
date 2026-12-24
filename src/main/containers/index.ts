@@ -7,6 +7,7 @@ import type {
   DockerContainer,
   KubePod
 } from '../../shared/containers'
+import { pathDirs } from '../programPath'
 import type { Session } from '../sessions/types'
 
 /** Runs a CLI without a shell; resolves with its output or the error text. */
@@ -39,7 +40,7 @@ export function findTools(
 ): Tools {
   const win = process.platform === 'win32'
   const exe = (n: string): string => (win ? `${n}.exe` : n)
-  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean)
+  const dirs = pathDirs(env, win)
   const pf = env.ProgramW6432 ?? env.ProgramFiles ?? 'C:\\Program Files'
   const extra = win
     ? [

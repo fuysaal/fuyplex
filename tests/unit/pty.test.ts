@@ -9,9 +9,9 @@ import {
   RunningPtys,
   withAnswers,
   resolveShell,
-  which,
-  programPath
+  which
 } from '../../src/main/sessions/pty'
+import { programPath } from '../../src/main/programPath'
 import type { ShellInfo } from '../../src/shared/types'
 import { wslReady } from '../helpers/wsl'
 
