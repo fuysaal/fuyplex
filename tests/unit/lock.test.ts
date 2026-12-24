@@ -29,6 +29,12 @@ describe('master password vault', () => {
     expect(s.startsWith(SEALED)).toBe(true)
     expect(unseal(k, s)).toBe('pässwörd')
     expect(() => unseal(deriveKey('wrong', Buffer.alloc(16, 1), 2 ** 14), s)).toThrow()
+    // Cut inside the tag of an empty text: Node would accept 4 bytes of a tag.
+    const empty = seal(k, '')
+    const at = empty.length - Buffer.alloc(28).toString('base64').length
+    const raw = Buffer.from(empty.slice(at), 'base64')
+    expect(unseal(k, empty)).toBe('')
+    expect(() => unseal(k, empty.slice(0, at) + raw.subarray(0, 16).toString('base64'))).toThrow()
   })
 
   test('set, lock, unlock and remove; secrets are sealed inside DPAPI and survive each step', () => {

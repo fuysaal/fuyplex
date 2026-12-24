@@ -767,11 +767,14 @@ describe('proxies in backups', () => {
   })
 })
 
+/** A key path this system takes as a local one. */
+const LOCAL_KEY = process.platform === 'win32' ? 'C:\\k\\id' : '/k/id'
+
 describe('a key on a network path in an import', () => {
   it('is never looked at or kept: that alone would sign in to the server', () => {
     for (const keyPath of ['\\\\evil\\s\\id', '//evil/s/id', '\\\\?\\UNC\\evil\\s\\id']) {
       const a = pc('na')
-      a.hosts.save({ ...hostIn({ auth: 'key', keyPath: 'C:\\k\\id' }) })
+      a.hosts.save(hostIn({ auth: 'key', keyPath: LOCAL_KEY }))
       const h = { ...toPortable(a.hosts.list()[0], HOME), keyPath }
       const pending = {
         kind: 'Fuyplex backup',
