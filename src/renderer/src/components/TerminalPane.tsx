@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type IMarker } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { resizeKeepingHistory } from '../conptyFit'
@@ -13,7 +13,7 @@ import '@xterm/xterm/css/xterm.css'
 import { ctrlHeld, matchAction, normalizeChord, type Action } from '../keys/keybindings'
 import { registerSession } from '../sessionRouter'
 import { softNewline } from '../softNewline'
-import { HomePrompt, osc7Host, runsLine, typedAfter } from '../sshCommand'
+import { HomePrompt, osc7Host, runsLine, showsTyped, typedAfter } from '../sshCommand'
 import { terminalFolder } from '../terminalFolder'
 import { isModalOpen } from '../modal'
 import { askPaste } from '../pasteAsk'
@@ -321,7 +321,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       if (runsLine(d)) {
         used = true
         home.ran(d)
-        ahead = !d.endsWith('\r')
+        ahead = !/[\r\n]$/.test(d)
         if (sessionId) terminalFolder.ran(sessionId)
       } else if (home.at) typedLine = typedAfter(typedLine, d)
       else ahead = true
@@ -366,14 +366,18 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         body: `After ${took}${exit !== null ? ` (exit code ${exit})` : ''}`
       })
     }
-    /** The line of the local shell's prompt; null: not known (the tab came from a window). */
-    let homeRow: number | null = null
+    /** Where the local shell's prompt began; null: not known (the tab came from a window). */
+    let homeMark: IMarker | null = null
     const rowNow = (): number => t.buffer.active.baseY + t.buffer.active.cursorY
+    const homeMoved = (): void => {
+      if (home.at) home.move(homeMark && homeMark.line >= 0 ? rowNow() - homeMark.line : Infinity)
+    }
     /** What was typed since the prompt stands before the cursor: the shell has read it. */
     const typedShows = (): boolean => {
       const b = t.buffer.active
-      if (typedLine === null || typedLine.trim().length < 2) return false
-      return !!b.getLine(rowNow())?.translateToString(false, 0, b.cursorX).endsWith(typedLine)
+      if (!typedLine) return false
+      const before = b.getLine(rowNow())?.translateToString(false, 0, b.cursorX)
+      return !!before && showsTyped(before, typedLine)
     }
     /** The local shell itself shows its prompt: nothing a server prints gets here. */
     const homePrompt = (): void => {
@@ -407,7 +411,8 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         const d = /^D(?:;(-?\d+))?/.exec(data)
         integrated = true
         if (home.mark(data)) {
-          homeRow = rowNow()
+          homeMark?.dispose()
+          homeMark = t.registerMarker(0) ?? null
           homePrompt()
         }
         if (d) home.leave()
@@ -658,7 +663,12 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       if (typed && home.at && typedShows()) home.echoed()
       if (d === '\r' && typed && !pasting && !softLine && sessionId) {
         const command = localCommand()
-        if (command && !latest.current.broadcasting && latest.current.onCommand?.(command)) {
+        if (
+          command &&
+          home.sure &&
+          !latest.current.broadcasting &&
+          latest.current.onCommand?.(command)
+        ) {
           window.fuyplex.write(sessionId, '\x03') // drops the line; the prompt comes back
           home.leave()
           ahead = false
@@ -670,9 +680,10 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       if (typed) {
         again = null
         if (softLine || (d !== '\r' && /[\r\n]/.test(d))) manyLines = true
-        if ((d === '\r' && !softLine) || d === '\x0f') {
-          home.ran(d)
-          ahead = d !== '\r'
+        // Also when the shell may take it as text only: its next prompt tells.
+        if (softLine || runsLine(d)) {
+          home.ran(softLine ? '\r' : d)
+          ahead = softLine || !/[\r\n]$/.test(d)
         } else if (home.at) typedLine = typedAfter(typedLine, d)
         else ahead = true
         lastKeyAt = performance.now()
@@ -730,13 +741,8 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         latest.current.onBroadcast?.(d)
       }
     })
-    // Both: at the bottom of a full history a new line does not change the row number.
-    const moveSubs = [
-      t.onLineFeed(() => home.move()),
-      t.onCursorMove(() => {
-        if (rowNow() !== homeRow) home.move()
-      })
-    ]
+    // Both: a command can start and come back up before the cursor is looked at again.
+    const moveSubs = [t.onLineFeed(homeMoved), t.onCursorMove(homeMoved)]
     const resizeSub = t.onResize(({ cols, rows }) => {
       if (sessionId) window.fuyplex.resize(sessionId, cols, rows)
     })

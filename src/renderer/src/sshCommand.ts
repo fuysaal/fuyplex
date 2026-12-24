@@ -3,9 +3,12 @@
  * with its saved sign-in, in the same pane.
  */
 
-/** Enter, and Ctrl+O: bash, zsh and PowerShell run the line with it and show the next one. */
+/**
+ * What may run a line: Enter, Ctrl+J, and Ctrl+O (bash, zsh and PowerShell run the line with
+ * it and show the next one), typed or in a pasted text.
+ */
 // eslint-disable-next-line no-control-regex
-const RUNS = /[\r\x0f]/
+const RUNS = /\r\n|[\r\n\x0f]/
 export const runsLine = (data: string): boolean => RUNS.test(data)
 
 /** What the user typed since the prompt, or null once a key edited it in an unknown way. */
@@ -15,6 +18,14 @@ export function typedAfter(line: string | null, data: string): string | null {
   if (data === '\x7f') return [...line].slice(0, -1).join('')
   // eslint-disable-next-line no-control-regex
   return /[\x00-\x1f\x7f-\x9f]/.test(data) ? null : line + data
+}
+
+/** The screen up to the cursor ends with what was typed, or with the first part of it. */
+export function showsTyped(beforeCursor: string, typed: string): boolean {
+  const start = typed.trimStart()
+  for (let n = start.length; n >= 2; n--)
+    if (beforeCursor.endsWith(start.slice(0, n)) && start[n - 1] !== ' ') return true
+  return false
 }
 
 /**
@@ -47,7 +58,8 @@ export type HomeState = {
   early: number
   away: boolean
   echoes: boolean
-  moved: boolean
+  rows: number
+  height: number
   reads: boolean
   at: boolean
 }
@@ -69,8 +81,10 @@ export class HomePrompt {
   private away = false
   /** The shell (cmd) also shows its prompt before each command of a script. */
   private echoes = false
-  /** The cursor left the line of the prompt: a command may have started there. */
-  private moved = false
+  /** How far the cursor got below the line where the prompt began. */
+  private rows = 0
+  /** The same when the user last typed at a prompt that was sure: a prompt can have more lines. */
+  private height = 0
   /** The shell showed what was typed at this prompt: it had nothing else to read. */
   private reads = false
   /** The last thing seen is a prompt of the shell this terminal started. */
@@ -81,18 +95,19 @@ export class HomePrompt {
     this.key = key || null
     this.seen = false
     this.early = 0
-    this.away = this.echoes = this.moved = this.reads = false
+    this.away = this.echoes = this.reads = false
+    this.rows = this.height = 0
     this.at = false
   }
 
   /** At the prompt, and nothing can have started a command there since. */
   get sure(): boolean {
-    return this.at && (this.reads || !(this.away || (this.echoes && this.moved)))
+    return this.at && (this.reads || !(this.away || (this.echoes && this.rows > 0)))
   }
 
-  /** The cursor went to another line. */
-  move(): void {
-    if (this.at) this.moved = true
+  /** The cursor is this many lines below where the prompt began. */
+  move(rows: number): void {
+    if (this.at && rows > this.rows) this.rows = rows
   }
 
   /**
@@ -100,10 +115,11 @@ export class HomePrompt {
    * they start ends the line of the prompt before it can print anything.
    */
   echoed(): void {
-    if (this.at && !this.moved) {
-      this.reads = true
-      this.away = false
-    }
+    if (!this.at || this.reads) return
+    if (this.echoes ? this.rows > 0 : this.away && this.rows > this.height) return
+    if (!this.away && !this.echoes) this.height = this.rows
+    this.reads = true
+    this.away = false
   }
 
   save(): HomeState {
@@ -113,7 +129,8 @@ export class HomePrompt {
       early: this.early,
       away: this.away,
       echoes: this.echoes,
-      moved: this.moved,
+      rows: this.rows,
+      height: this.height,
       reads: this.reads,
       at: this.at
     }
@@ -125,7 +142,8 @@ export class HomePrompt {
     this.early = s.early
     this.away = s.away
     this.echoes = s.echoes
-    this.moved = s.moved
+    this.rows = s.rows
+    this.height = s.height
     this.reads = s.reads
     this.at = s.at
   }
@@ -136,7 +154,8 @@ export class HomePrompt {
     const own = `P;fuyplex=${this.key}`
     if (data !== own && data !== `${own};echo`) return false
     this.echoes = data !== own
-    this.moved = this.reads = false
+    this.reads = false
+    this.rows = 0
     this.seen = true
     this.at = this.early === 0
     if (this.early > 0) this.early--

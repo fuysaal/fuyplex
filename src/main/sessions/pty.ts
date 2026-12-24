@@ -634,9 +634,10 @@ export function shellIntegration(
       const own = prompt
         ? cmdPrompt(prompt.parts, prompt.colors, prompt.fixed)
         : env.PROMPT || '$p$g'
-      // ;echo: a script with echo on shows the prompt before each of its commands.
+      // ;echo: a script with echo on shows the prompt before each of its commands. Last, so
+      // that anything on a further line is a command and not the user's prompt.
       const mine = key ? `$e${ownPrompt(key)};echo$e\\` : ''
-      return { args: [], env: { PROMPT: '$e]9;9;$p$e\\' + mine + own } }
+      return { args: [], env: { PROMPT: '$e]9;9;$p$e\\' + own + mine } }
     }
     case 'gitbash':
       return {

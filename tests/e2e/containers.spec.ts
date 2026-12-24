@@ -235,6 +235,115 @@ test('Enter while lines wait: a split does not run what is typed in the containe
   expect(await lastTerminal()).not.toMatch(/No such container/i)
 })
 
+test('Enter while lines wait: ssh typed in the container does not open a saved host', async () => {
+  const panes = page.locator('.tab-pane.active .xterm')
+  await page.evaluate(() =>
+    window.fuyplex.saveHost({
+      protocol: 'ssh',
+      name: 'e2eprod',
+      host: '127.0.0.1',
+      port: 1,
+      username: 'nobody',
+      group: null,
+      auth: 'password',
+      keyPath: null,
+      secret: 'not-used'
+    } as never)
+  )
+  // Saved past the editor: opening the sidebar reloads the hosts.
+  await page.getByRole('button', { name: 'Hosts', exact: true }).click()
+  await expect(page.getByText('e2eprod', { exact: true }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Hosts', exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+T')
+  await expect(panes).toHaveCount(1)
+  await page.waitForTimeout(4000)
+  const wait = (s: number): string =>
+    process.platform === 'win32' ? `ping -n ${s + 1} 127.0.0.1\r` : `sleep ${s}\r`
+  await page.keyboard.type(wait(3))
+  await page.waitForTimeout(500)
+  await page.keyboard.type(wait(5) + `docker exec -it ${NAME} sh\r`)
+  await page.waitForTimeout(4500)
+  await page.keyboard.press('Enter')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+  await page.waitForTimeout(500)
+  await page.keyboard.type('ssh e2eprod')
+  await page.keyboard.press('Enter')
+  // The container has no ssh: its own shell must be the one that answers.
+  await expect.poll(lastTerminal, { timeout: 10000 }).toMatch(/ssh: not found/)
+})
+
+test('a pasted line opens the container: a split does not run what is typed there', async () => {
+  const panes = page.locator('.tab-pane.active .xterm')
+  await page.keyboard.press('ControlOrMeta+T')
+  await expect(panes).toHaveCount(1)
+  await page.waitForTimeout(4000)
+  await page.evaluate((text) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', text)
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+    )
+  }, `docker exec -it ${NAME} sh\n`)
+  const ask = page.getByRole('dialog')
+  await expect(ask).toBeVisible()
+  await ask
+    .getByRole('button', { name: /^Paste/ })
+    .first()
+    .click()
+  // Where the shell takes a paste as text only, Enter runs it.
+  await page.waitForTimeout(3000)
+  if (!/\/ # $/m.test(await lastTerminal())) await page.keyboard.press('Enter')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+  await page.waitForTimeout(500)
+  await page.keyboard.type('docker exec -it fuyplex-e2e-none sh')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+  await expect(panes).toHaveCount(2, { timeout: 15000 })
+  await page.waitForTimeout(6000)
+  expect(await lastTerminal()).not.toMatch(/No such container/i)
+})
+
+test('Git Bash: Ctrl+J runs a line, and its prompt of two lines is known again', async () => {
+  test.skip(!fs.existsSync('C:\\Program Files\\Git\\bin\\bash.exe'), 'Git Bash only')
+  const panes = page.locator('.tab-pane.active .xterm')
+  const none = 'docker exec -it fuyplex-e2e-none sh'
+  await page.keyboard.press('ControlOrMeta+Shift+G')
+  await expect(panes).toHaveCount(1)
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\$ $/m)
+  await page.keyboard.type(`docker exec -it ${NAME} sh`)
+  await page.keyboard.press('Control+J')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+  await page.waitForTimeout(500)
+  await page.keyboard.type(none)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+  await expect(panes).toHaveCount(2, { timeout: 15000 })
+  await page.waitForTimeout(6000)
+  expect(await lastTerminal()).not.toMatch(/No such container/i)
+
+  // Enter sent to a program, then the container: the split opens it by itself.
+  await page.keyboard.press('ControlOrMeta+Shift+G')
+  await expect(panes).toHaveCount(1)
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\$ $/m)
+  await page.keyboard.type('echo first', { delay: 40 })
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(1500)
+  await page.keyboard.type('read x', { delay: 40 })
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(500)
+  await page.keyboard.type('answer\r')
+  await page.waitForTimeout(1500)
+  await page.keyboard.type(`docker exec -it ${NAME} sh`, { delay: 40 })
+  await page.keyboard.press('Enter')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+  await expect(panes).toHaveCount(2, { timeout: 15000 })
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ #\s*$/)
+  await page.screenshot({ path: 'test-results/gitbash-split.png' })
+})
+
 test('a batch file opens the container: a split does not run what is typed there', async () => {
   test.skip(process.platform !== 'win32', 'cmd only')
   const bat = path.join(tmp, 'open.bat')

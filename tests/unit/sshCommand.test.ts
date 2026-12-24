@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { HomePrompt, savedHostOf, typedAfter } from '../../src/renderer/src/sshCommand'
+import {
+  HomePrompt,
+  runsLine,
+  savedHostOf,
+  showsTyped,
+  typedAfter
+} from '../../src/renderer/src/sshCommand'
 
 const hosts = [
   { id: '1', name: 'acme' },
@@ -104,13 +110,13 @@ describe('HomePrompt', () => {
     p.ran('exit\r') // typed on the server: another line may start the next one
     p.mark(own)
     expect([p.at, p.sure]).toEqual([true, false])
-    p.move() // that line ran: what shows now may be a server's
+    p.move(1) // that line ran: what shows now may be a server's
     p.echoed()
     expect(p.sure).toBe(false)
     p.mark(own)
     p.echoed() // the shell reads what is typed now, so nothing was left
     expect(p.sure).toBe(true)
-    p.move() // a long line goes on below
+    p.move(1) // a long line goes on below
     expect(p.sure).toBe(true)
     p.ran('ls\r')
     p.mark(own)
@@ -123,17 +129,51 @@ describe('HomePrompt', () => {
     const p = started()
     p.mark(`${own};echo`)
     expect(p.sure).toBe(true)
-    p.move()
+    p.move(1)
     expect([p.at, p.sure]).toEqual([true, false])
-    p.mark(own) // other shells: a prompt of two lines
-    p.move()
-    expect(p.sure).toBe(true)
+    p.echoed()
+    expect(p.sure).toBe(false)
   })
-  it('Ctrl+O runs the line too', () => {
+  it('knows a prompt of two lines from a command that started below it', () => {
+    const p = started()
+    p.mark(own)
+    p.move(1)
+    p.echoed()
+    expect(p.sure).toBe(true)
+    p.ran('python\r')
+    p.ran('exit()\r')
+    p.mark(own)
+    p.move(1)
+    expect(p.sure).toBe(false)
+    p.echoed()
+    expect(p.sure).toBe(true)
+    p.ran('sleep 5\r')
+    p.ran('ssh server\r')
+    p.mark(own)
+    p.move(2) // ssh runs below the prompt; the server may put the cursor back up
+    p.move(1)
+    p.echoed()
+    expect(p.sure).toBe(false)
+  })
+  it('Ctrl+O, Ctrl+J and pasted lines run a line too', () => {
     const p = started()
     p.mark(own)
     p.ran('\x0f')
     expect([p.at, p.sure]).toEqual([false, false])
+    for (const d of ['\r', '\n', '\x0f', 'sleep 3\r', '\x1b[200~a\nb\x1b[201~'])
+      expect(runsLine(d), JSON.stringify(d)).toBe(true)
+    for (const d of ['a', '\x1b[A', '\t', '\x03']) expect(runsLine(d)).toBe(false)
+  })
+  it('sees what was typed before the cursor, also while the last keys are on their way', () => {
+    expect(showsTyped('PS C:\\> ssh prod', 'ssh prod')).toBe(true)
+    expect(showsTyped('PS C:\\> ssh', 'ssh prod')).toBe(true)
+    for (const [line, typed] of [
+      ['PS C:\\> ', 'ssh prod'],
+      ['PS C:\\> s', 'ssh prod'],
+      ['PS C:\\> ', '  '],
+      ['/ # x', 'x']
+    ])
+      expect(showsTyped(line, typed), line + typed).toBe(false)
   })
   it('goes on in another window where it was', () => {
     const a = started()
