@@ -211,6 +211,66 @@ test('a line typed ahead opens the container: a split does not run what is typed
   await page.screenshot({ path: 'test-results/typed-ahead-split.png' })
 })
 
+test('Enter while lines wait: a split does not run what is typed in the container', async () => {
+  const panes = page.locator('.tab-pane.active .xterm')
+  await page.keyboard.press('ControlOrMeta+T')
+  await expect(panes).toHaveCount(1)
+  await page.waitForTimeout(4000)
+  const wait = (s: number): string =>
+    process.platform === 'win32' ? `ping -n ${s + 1} 127.0.0.1\r` : `sleep ${s}\r`
+  await page.keyboard.type(wait(3))
+  await page.waitForTimeout(500)
+  await page.keyboard.type(wait(5) + `docker exec -it ${NAME} sh\r`)
+  // The second one runs now, after a prompt of the shell.
+  await page.waitForTimeout(4500)
+  await page.keyboard.press('Enter')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+  await page.waitForTimeout(500)
+  await page.keyboard.type('docker exec -it fuyplex-e2e-none sh')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+  await expect(panes).toHaveCount(2, { timeout: 15000 })
+  await page.waitForTimeout(6000)
+  expect(await lastTerminal()).not.toMatch(/No such container/i)
+})
+
+test('a batch file opens the container: a split does not run what is typed there', async () => {
+  test.skip(process.platform !== 'win32', 'cmd only')
+  const bat = path.join(tmp, 'open.bat')
+  fs.writeFileSync(bat, `docker exec -it ${NAME} sh\r\n`)
+  // Another Fuyplex whose shell is cmd: with echo on it shows its prompt before `docker`.
+  const dir = path.join(tmp, 'cmd')
+  fs.mkdirSync(dir)
+  fs.writeFileSync(
+    path.join(dir, 'settings.json'),
+    JSON.stringify({ restoreSession: false, shell: 'cmd.exe' })
+  )
+  const other = await electron.launch({
+    args: ['.'],
+    env: { ...process.env, FUYPLEX_USER_DATA: dir, FUYPLEX_E2E: '1' }
+  })
+  const main = page
+  page = await other.firstWindow()
+  try {
+    await page.waitForSelector('.tab-pane.active .xterm', { timeout: 10000 })
+    await expect.poll(lastTerminal, { timeout: 15000 }).toMatch(/^[A-Z]:\\.*>\s*$/m)
+    await page.keyboard.type(`"${bat}"\r`)
+    await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+    await page.waitForTimeout(500)
+    await page.keyboard.type('docker exec -it fuyplex-e2e-none sh')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(500)
+    await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+    await expect(page.locator('.tab-pane.active .xterm')).toHaveCount(2, { timeout: 15000 })
+    await page.waitForTimeout(6000)
+    expect(await lastTerminal()).not.toMatch(/No such container/i)
+  } finally {
+    page = main
+    await other.close()
+  }
+})
+
 test('a command from the history waits at the prompt of the split', async () => {
   const panes = page.locator('.tab-pane.active .xterm')
   await page.keyboard.press('ControlOrMeta+T')

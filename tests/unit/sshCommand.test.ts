@@ -101,12 +101,39 @@ describe('HomePrompt', () => {
     p.ran('ssh server\r') // the shell reads it after the next prompt
     p.mark(own)
     expect([p.at, p.sure]).toEqual([true, false])
-    p.ran('exit\r') // typed on the server
+    p.ran('exit\r') // typed on the server: another line may start the next one
     p.mark(own)
-    expect([p.at, p.sure]).toEqual([true, true])
+    expect([p.at, p.sure]).toEqual([true, false])
+    p.move() // that line ran: what shows now may be a server's
+    p.echoed()
+    expect(p.sure).toBe(false)
+    p.mark(own)
+    p.echoed() // the shell reads what is typed now, so nothing was left
+    expect(p.sure).toBe(true)
+    p.move() // a long line goes on below
+    expect(p.sure).toBe(true)
+    p.ran('ls\r')
+    p.mark(own)
+    expect(p.sure).toBe(true)
     p.ran('sleep 5\rssh server\r')
     p.mark(own)
     expect([p.at, p.sure]).toEqual([true, false])
+  })
+  it('is not sure of the prompt cmd shows before a command of a script', () => {
+    const p = started()
+    p.mark(`${own};echo`)
+    expect(p.sure).toBe(true)
+    p.move()
+    expect([p.at, p.sure]).toEqual([true, false])
+    p.mark(own) // other shells: a prompt of two lines
+    p.move()
+    expect(p.sure).toBe(true)
+  })
+  it('Ctrl+O runs the line too', () => {
+    const p = started()
+    p.mark(own)
+    p.ran('\x0f')
+    expect([p.at, p.sure]).toEqual([false, false])
   })
   it('goes on in another window where it was', () => {
     const a = started()

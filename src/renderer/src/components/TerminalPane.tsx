@@ -13,7 +13,7 @@ import '@xterm/xterm/css/xterm.css'
 import { ctrlHeld, matchAction, normalizeChord, type Action } from '../keys/keybindings'
 import { registerSession } from '../sessionRouter'
 import { softNewline } from '../softNewline'
-import { HomePrompt, osc7Host, typedAfter } from '../sshCommand'
+import { HomePrompt, osc7Host, runsLine, typedAfter } from '../sshCommand'
 import { terminalFolder } from '../terminalFolder'
 import { isModalOpen } from '../modal'
 import { askPaste } from '../pasteAsk'
@@ -318,7 +318,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     /** Keeps track of text that did not come from this pane's keyboard (snippet, broadcast). */
     const sentFor = (d: string): void => {
       again = null
-      if (d.includes('\r')) {
+      if (runsLine(d)) {
         used = true
         home.ran(d)
         ahead = !d.endsWith('\r')
@@ -366,6 +366,15 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         body: `After ${took}${exit !== null ? ` (exit code ${exit})` : ''}`
       })
     }
+    /** The line of the local shell's prompt; null: not known (the tab came from a window). */
+    let homeRow: number | null = null
+    const rowNow = (): number => t.buffer.active.baseY + t.buffer.active.cursorY
+    /** What was typed since the prompt stands before the cursor: the shell has read it. */
+    const typedShows = (): boolean => {
+      const b = t.buffer.active
+      if (typedLine === null || typedLine.trim().length < 2) return false
+      return !!b.getLine(rowNow())?.translateToString(false, 0, b.cursorX).endsWith(typedLine)
+    }
     /** The local shell itself shows its prompt: nothing a server prints gets here. */
     const homePrompt = (): void => {
       typedLine = ahead ? null : ''
@@ -397,7 +406,10 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       t.parser.registerOscHandler(133, (data) => {
         const d = /^D(?:;(-?\d+))?/.exec(data)
         integrated = true
-        if (home.mark(data)) homePrompt()
+        if (home.mark(data)) {
+          homeRow = rowNow()
+          homePrompt()
+        }
         if (d) home.leave()
         if (d) prompt(d[1] !== undefined ? Number(d[1]) : null)
         else if (data.startsWith('A')) promptSeen = true
@@ -643,6 +655,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     const dataSub = t.onData((d) => {
       const typed = pasting || performance.now() < userInputUntil
       const first = lineStart()
+      if (typed && home.at && typedShows()) home.echoed()
       if (d === '\r' && typed && !pasting && !softLine && sessionId) {
         const command = localCommand()
         if (command && !latest.current.broadcasting && latest.current.onCommand?.(command)) {
@@ -657,9 +670,9 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       if (typed) {
         again = null
         if (softLine || (d !== '\r' && /[\r\n]/.test(d))) manyLines = true
-        if (d === '\r' && !softLine) {
+        if ((d === '\r' && !softLine) || d === '\x0f') {
           home.ran(d)
-          ahead = false
+          ahead = d !== '\r'
         } else if (home.at) typedLine = typedAfter(typedLine, d)
         else ahead = true
         lastKeyAt = performance.now()
@@ -717,6 +730,13 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         latest.current.onBroadcast?.(d)
       }
     })
+    // Both: at the bottom of a full history a new line does not change the row number.
+    const moveSubs = [
+      t.onLineFeed(() => home.move()),
+      t.onCursorMove(() => {
+        if (rowNow() !== homeRow) home.move()
+      })
+    ]
     const resizeSub = t.onResize(({ cols, rows }) => {
       if (sessionId) window.fuyplex.resize(sessionId, cols, rows)
     })
@@ -969,6 +989,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       selSub.dispose()
       oscs.forEach((o) => o.dispose())
       resizeSub.dispose()
+      moveSubs.forEach((s) => s.dispose())
       unregister?.()
       if (sessionId) window.fuyplex.close(sessionId)
       latest.current.onHandle(id, null)

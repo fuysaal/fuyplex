@@ -61,7 +61,7 @@ test.runIf(process.platform === 'win32')(
       const s = createPtySession({ shell, cols: 120, rows: 30, startIn: win, key: 'aa11' })
       try {
         const report = new RegExp(
-          `\\x1b\\]9;9;"?${win.replace(/\\/g, '\\\\')}"?\\x1b\\\\[\\s\\S]*\\x1b\\]133;P;fuyplex=aa11(?:\\x1b\\\\|\\x07)`,
+          `\\x1b\\]9;9;"?${win.replace(/\\/g, '\\\\')}"?\\x1b\\\\[\\s\\S]*\\x1b\\]133;P;fuyplex=aa11${shell === 'cmd.exe' ? ';echo' : ''}(?:\\x1b\\\\|\\x07)`,
           'i'
         )
         expect(await until(s, report)).toMatch(report)

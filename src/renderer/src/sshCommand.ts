@@ -3,6 +3,11 @@
  * with its saved sign-in, in the same pane.
  */
 
+/** Enter, and Ctrl+O: bash, zsh and PowerShell run the line with it and show the next one. */
+// eslint-disable-next-line no-control-regex
+const RUNS = /[\r\x0f]/
+export const runsLine = (data: string): boolean => RUNS.test(data)
+
 /** What the user typed since the prompt, or null once a key edited it in an unknown way. */
 export function typedAfter(line: string | null, data: string): string | null {
   if (line === null) return null
@@ -41,6 +46,9 @@ export type HomeState = {
   seen: boolean
   early: number
   away: boolean
+  echoes: boolean
+  moved: boolean
+  reads: boolean
   at: boolean
 }
 
@@ -54,8 +62,17 @@ export class HomePrompt {
   private seen = false
   /** Lines sent before the first prompt: their prompts still have to come. */
   private early = 0
-  /** Lines were sent while a command ran: the shell may still read them, after a prompt. */
+  /**
+   * Lines were sent while a command ran: the shell may still read them, each after a prompt.
+   * True until the shell is seen to read what is typed now.
+   */
   private away = false
+  /** The shell (cmd) also shows its prompt before each command of a script. */
+  private echoes = false
+  /** The cursor left the line of the prompt: a command may have started there. */
+  private moved = false
+  /** The shell showed what was typed at this prompt: it had nothing else to read. */
+  private reads = false
   /** The last thing seen is a prompt of the shell this terminal started. */
   at = false
 
@@ -64,17 +81,42 @@ export class HomePrompt {
     this.key = key || null
     this.seen = false
     this.early = 0
-    this.away = false
+    this.away = this.echoes = this.moved = this.reads = false
     this.at = false
   }
 
-  /** At the prompt, and no line sent earlier can have started something since. */
+  /** At the prompt, and nothing can have started a command there since. */
   get sure(): boolean {
-    return this.at && !this.away
+    return this.at && (this.reads || !(this.away || (this.echoes && this.moved)))
+  }
+
+  /** The cursor went to another line. */
+  move(): void {
+    if (this.at) this.moved = true
+  }
+
+  /**
+   * What was typed now shows at the cursor. Lines sent earlier are read first, and a command
+   * they start ends the line of the prompt before it can print anything.
+   */
+  echoed(): void {
+    if (this.at && !this.moved) {
+      this.reads = true
+      this.away = false
+    }
   }
 
   save(): HomeState {
-    return { key: this.key, seen: this.seen, early: this.early, away: this.away, at: this.at }
+    return {
+      key: this.key,
+      seen: this.seen,
+      early: this.early,
+      away: this.away,
+      echoes: this.echoes,
+      moved: this.moved,
+      reads: this.reads,
+      at: this.at
+    }
   }
 
   restore(s: HomeState): void {
@@ -82,22 +124,29 @@ export class HomePrompt {
     this.seen = s.seen
     this.early = s.early
     this.away = s.away
+    this.echoes = s.echoes
+    this.moved = s.moved
+    this.reads = s.reads
     this.at = s.at
   }
 
   /** An OSC 133 report; true when it is a prompt of the local shell. */
   mark(data: string): boolean {
-    if (this.key === null || data !== `P;fuyplex=${this.key}`) return false
+    if (this.key === null) return false
+    const own = `P;fuyplex=${this.key}`
+    if (data !== own && data !== `${own};echo`) return false
+    this.echoes = data !== own
+    this.moved = this.reads = false
     this.seen = true
     this.at = this.early === 0
     if (this.early > 0) this.early--
     return true
   }
 
-  /** Text with line breaks went to the shell: what it starts may be another machine's shell. */
+  /** Text that runs lines (`runsLine`) went to the shell: what it starts may be another machine's shell. */
   ran(text: string): void {
-    const lines = text.split('\r').length - 1
-    this.away = !this.at || lines > 1
+    const lines = text.split(RUNS).length - 1
+    if (!this.at || lines > 1) this.away = true
     this.at = false
     if (!this.seen) this.early += lines
   }
