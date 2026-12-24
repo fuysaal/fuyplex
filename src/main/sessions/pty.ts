@@ -506,6 +506,8 @@ function shellKind(shell: string): ShellKind {
  * given: anything else a prompt reports can be printed by a server too (see HomePrompt).
  */
 const ownPrompt = (key: string): string => `]133;P;fuyplex=${key}`
+/** After the last character of the prompt, where typing starts; also when it is drawn again. */
+const ownPromptEnd = (key: string): string => `${ownPrompt(key)};end`
 
 /**
  * PowerShell prompt wrapper: reports the current folder (OSC 9;9, as Windows
@@ -529,8 +531,9 @@ const psPrompt = (own: string | null, key?: string): string =>
   "$o = [char]27 + ']133;D;' + $ec + [char]7 + $o; " +
   (key ? `$o += [char]27 + '${ownPrompt(key)}' + [char]7; ` : '') +
   (own === null
-    ? "$o + $(if ($global:__fuyplexPrompt) { & $global:__fuyplexPrompt } else { 'PS ' + $l + '> ' }) }"
-    : `$o + ${own} }`)
+    ? "$o + $(if ($global:__fuyplexPrompt) { & $global:__fuyplexPrompt } else { 'PS ' + $l + '> ' })"
+    : `$o + ${own}`) +
+  (key ? ` + [char]27 + '${ownPromptEnd(key)}' + [char]7 }` : ' }')
 
 /**
  * PowerShell 7 paints directories as a blue block by default; macOS `ls` shows
@@ -554,10 +557,16 @@ const PS_PLAIN_FILES =
 /** bash: OSC 7 with $PWD on every prompt (printf is a builtin: no process per prompt). */
 const BASH_CWD =
   'printf "\\e]133;D;%s\\a" "$__fuy_rc"; printf "\\e]7;file://%s%s\\e\\\\" "${HOSTNAME:-}" "$PWD"'
-/** bash: the key (see ownPrompt), kept from the programs the shell starts. */
+/**
+ * bash: the key (see ownPrompt), kept from the programs the shell starts. PS1 only names the
+ * variable with the end mark, because some people export PS1.
+ */
 const BASH_KEY =
-  '; export -n FUY_PROMPT_KEY; [ -z "${FUY_PROMPT_KEY-}" ] || ' +
-  `printf "\\e${ownPrompt('%s')}\\a" "$FUY_PROMPT_KEY"`
+  '; export -n FUY_PROMPT_KEY; [ -z "${FUY_PROMPT_KEY-}" ] || { ' +
+  `printf "\\e${ownPrompt('%s')}\\a" "$FUY_PROMPT_KEY"; ` +
+  `printf -v __fuy_end "\\e${ownPromptEnd('%s')}\\a" "$FUY_PROMPT_KEY"; export -n __fuy_end; ` +
+  'case $PS1 in *__fuy_end*) ;; ' +
+  `*) shopt -q promptvars && PS1=$PS1'\\[\${__fuy_end-}\\]';; esac; }`
 /** Saved first: any command before the report (even PS1=…) would reset $?. */
 const BASH_RC = '__fuy_rc=$?; '
 

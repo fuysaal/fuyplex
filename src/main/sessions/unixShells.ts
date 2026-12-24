@@ -100,7 +100,10 @@ const ZSH_HOOKS = [
     '[ -z "$__fuy_key" ] || printf "\\e]133;P;fuyplex=%s\\a" "$__fuy_key"; }',
   // Kept by this shell only, not passed on to the programs it starts.
   '__fuy_key=${FUY_PROMPT_KEY:-}; unset FUY_PROMPT_KEY',
-  'autoload -Uz add-zsh-hook && add-zsh-hook precmd __fuy_precmd'
+  'autoload -Uz add-zsh-hook && add-zsh-hook precmd __fuy_precmd',
+  // The prompt is drawn and typing starts here (keeps a line-init widget of the user).
+  '__fuy_end() { printf "\\e]133;P;fuyplex=%s;end\\a" "$__fuy_key"; }',
+  '[ -z "$__fuy_key" ] || { autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init __fuy_end; } 2>/dev/null'
 ].join('\n')
 
 /** zsh, optional: case-insensitive completion and cd (the bash BASH_NOCASE twin). */
@@ -153,4 +156,9 @@ export const fishInit = (key = ''): string =>
   'function __fuy_exit --on-event fish_postexec; printf "\\e]133;D;%s\\a" $status; end; ' +
   'function __fuy_cwd --on-event fish_prompt; printf "\\e]7;file://%s%s\\e\\\\" (hostname) "$PWD"; ' +
   (key ? `printf "\\e]133;P;fuyplex=${key}\\a"; ` : '') +
-  'end'
+  'end' +
+  // The user's own prompt, then the mark where typing starts.
+  (key
+    ? '; functions -q fish_prompt; and functions -c fish_prompt __fuy_prompt; and ' +
+      `function fish_prompt; __fuy_prompt; printf "\\e]133;P;fuyplex=${key};end\\a"; end`
+    : '')

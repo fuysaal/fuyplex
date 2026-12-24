@@ -99,61 +99,88 @@ describe('HomePrompt', () => {
     expect(p.mark(own)).toBe(false)
     expect(p.mark('P;fuyplex=cc33')).toBe(true)
   })
+  /** The whole prompt: whose it is, and the place where typing starts. */
+  const show = (p: HomePrompt): void => {
+    p.mark(own)
+    p.end(`${own};end`)
+  }
   it('is not sure of a prompt while lines sent during a command may still wait', () => {
     const p = started()
-    p.mark(own)
+    show(p)
     expect(p.sure).toBe(true)
     p.ran('sleep 5\r')
     p.ran('ssh server\r') // the shell reads it after the next prompt
-    p.mark(own)
+    show(p)
     expect([p.at, p.sure]).toEqual([true, false])
     p.ran('exit\r') // typed on the server: another line may start the next one
-    p.mark(own)
+    show(p)
     expect([p.at, p.sure]).toEqual([true, false])
-    p.move(1) // that line ran: what shows now may be a server's
+    p.moved() // that line ran: what shows now may be a server's
     p.echoed()
     expect(p.sure).toBe(false)
-    p.mark(own)
+    show(p)
     p.echoed() // the shell reads what is typed now, so nothing was left
     expect(p.sure).toBe(true)
-    p.move(1) // a long line goes on below
+    p.moved() // a long line goes on below
     expect(p.sure).toBe(true)
     p.ran('ls\r')
-    p.mark(own)
+    show(p)
     expect(p.sure).toBe(true)
     p.ran('sleep 5\rssh server\r')
-    p.mark(own)
+    show(p)
     expect([p.at, p.sure]).toEqual([true, false])
   })
   it('is not sure of the prompt cmd shows before a command of a script', () => {
     const p = started()
     p.mark(`${own};echo`)
+    expect(p.end(`${own};echo`)).toBe(true)
     expect(p.sure).toBe(true)
-    p.move(1)
+    p.moved()
     expect([p.at, p.sure]).toEqual([true, false])
     p.echoed()
     expect(p.sure).toBe(false)
   })
-  it('knows a prompt of two lines from a command that started below it', () => {
+  it('a line that was lost at one prompt teaches nothing about the next one', () => {
+    const p = started()
+    show(p)
+    p.moved() // the tab moved to a window, or the terminal was cleared
+    p.echoed()
+    expect(p.sure).toBe(true) // no line waits
+    p.ran('sleep 5\r')
+    p.ran('ssh server\r')
+    show(p)
+    p.moved() // ssh runs; what is typed now shows on the server
+    p.echoed()
+    expect(p.sure).toBe(false)
+  })
+  it('is sure again at the first prompt that reads, also when lines were sent before any other', () => {
+    const p = started()
+    p.ran('sleep 5\r')
+    p.ran('ls\r')
+    for (let i = 0; i < 3; i++) show(p)
+    expect([p.at, p.sure]).toEqual([true, false])
+    p.echoed()
+    expect(p.sure).toBe(true)
+  })
+  it('stays unsure when the shell does not tell where typing starts', () => {
     const p = started()
     p.mark(own)
-    p.move(1)
-    p.echoed()
-    expect(p.sure).toBe(true)
-    p.ran('python\r')
-    p.ran('exit()\r')
-    p.mark(own)
-    p.move(1)
-    expect(p.sure).toBe(false)
-    p.echoed()
-    expect(p.sure).toBe(true)
     p.ran('sleep 5\r')
     p.ran('ssh server\r')
     p.mark(own)
-    p.move(2) // ssh runs below the prompt; the server may put the cursor back up
-    p.move(1)
     p.echoed()
     expect(p.sure).toBe(false)
+  })
+  it('takes the place for typing only from the local shell, while it is home', () => {
+    const p = started()
+    expect(p.end(`${own};end`)).toBe(false)
+    show(p)
+    for (const forged of ['P;fuyplex=;end', 'P;fuyplex=bb22;end', `${own};endx`, own, 'B'])
+      expect(p.end(forged), forged).toBe(false)
+    expect(p.mark(`${own};end`)).toBe(false)
+    p.ran('ssh server\r')
+    expect(p.end(`${own};end`)).toBe(false)
+    expect(p.at).toBe(false)
   })
   it('Ctrl+O, Ctrl+J and pasted lines run a line too', () => {
     const p = started()
@@ -185,5 +212,16 @@ describe('HomePrompt', () => {
     expect(b.at).toBe(false)
     b.mark(own)
     expect(b.at).toBe(true)
+  })
+  it('does not know in another window where typing starts', () => {
+    const a = started()
+    show(a)
+    a.ran('sleep 5\r')
+    a.ran('ssh server\r')
+    show(a)
+    const b = new HomePrompt()
+    b.restore(a.save())
+    b.echoed()
+    expect([b.at, b.sure]).toEqual([true, false])
   })
 })

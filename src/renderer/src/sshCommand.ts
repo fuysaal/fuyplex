@@ -58,16 +58,15 @@ export type HomeState = {
   early: number
   away: boolean
   echoes: boolean
-  rows: number
-  height: number
   reads: boolean
   at: boolean
 }
 
 /**
  * Knows whether the prompt is the local shell's own: with every prompt that shell shows the
- * key of this terminal (OSC 133;P;fuyplex=<key>). A server or container never gets the key,
- * so whatever it prints is not taken for the local prompt.
+ * key of this terminal (OSC 133;P;fuyplex=<key>), and with `;end` the place where typing
+ * starts. A server or container never gets the key, so whatever it prints is not taken for
+ * the local prompt.
  */
 export class HomePrompt {
   private key: string | null = null
@@ -81,10 +80,8 @@ export class HomePrompt {
   private away = false
   /** The shell (cmd) also shows its prompt before each command of a script. */
   private echoes = false
-  /** How far the cursor got below the line where the prompt began. */
-  private rows = 0
-  /** The same when the user last typed at a prompt that was sure: a prompt can have more lines. */
-  private height = 0
+  /** The cursor left the line where typing starts, or that place is not known. */
+  private left = true
   /** The shell showed what was typed at this prompt: it had nothing else to read. */
   private reads = false
   /** The last thing seen is a prompt of the shell this terminal started. */
@@ -96,18 +93,18 @@ export class HomePrompt {
     this.seen = false
     this.early = 0
     this.away = this.echoes = this.reads = false
-    this.rows = this.height = 0
+    this.left = true
     this.at = false
   }
 
   /** At the prompt, and nothing can have started a command there since. */
   get sure(): boolean {
-    return this.at && (this.reads || !(this.away || (this.echoes && this.rows > 0)))
+    return this.at && (this.reads || !(this.away || (this.echoes && this.left)))
   }
 
-  /** The cursor is this many lines below where the prompt began. */
-  move(rows: number): void {
-    if (this.at && rows > this.rows) this.rows = rows
+  /** The cursor is not on the line where typing started, or that line is lost. */
+  moved(): void {
+    this.left = true
   }
 
   /**
@@ -115,9 +112,7 @@ export class HomePrompt {
    * they start ends the line of the prompt before it can print anything.
    */
   echoed(): void {
-    if (!this.at || this.reads) return
-    if (this.echoes ? this.rows > 0 : this.away && this.rows > this.height) return
-    if (!this.away && !this.echoes) this.height = this.rows
+    if (!this.at || this.left) return
     this.reads = true
     this.away = false
   }
@@ -129,8 +124,6 @@ export class HomePrompt {
       early: this.early,
       away: this.away,
       echoes: this.echoes,
-      rows: this.rows,
-      height: this.height,
       reads: this.reads,
       at: this.at
     }
@@ -142,8 +135,7 @@ export class HomePrompt {
     this.early = s.early
     this.away = s.away
     this.echoes = s.echoes
-    this.rows = s.rows
-    this.height = s.height
+    this.left = true // the place is not known in the new window
     this.reads = s.reads
     this.at = s.at
   }
@@ -155,10 +147,22 @@ export class HomePrompt {
     if (data !== own && data !== `${own};echo`) return false
     this.echoes = data !== own
     this.reads = false
-    this.rows = 0
+    this.left = !this.echoes // cmd shows the key last
     this.seen = true
     this.at = this.early === 0
     if (this.early > 0) this.early--
+    return true
+  }
+
+  /**
+   * An OSC 133 report; true when typing starts here. The shell shows it only while it reads a
+   * line, also when it draws the prompt again, so what was typed stays.
+   */
+  end(data: string): boolean {
+    if (this.key === null || !this.at) return false
+    const own = `P;fuyplex=${this.key};`
+    if (data !== `${own}end` && data !== `${own}echo`) return false
+    this.left = false
     return true
   }
 

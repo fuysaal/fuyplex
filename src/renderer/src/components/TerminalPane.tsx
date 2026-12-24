@@ -366,18 +366,28 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         body: `After ${took}${exit !== null ? ` (exit code ${exit})` : ''}`
       })
     }
-    /** Where the local shell's prompt began; null: not known (the tab came from a window). */
+    /** Where typing starts at the local prompt; null: not known (the tab came from a window). */
     let homeMark: IMarker | null = null
+    /** That line up to there: a server's prompt on the same line is not taken for it. */
+    let homeText = ''
     const rowNow = (): number => t.buffer.active.baseY + t.buffer.active.cursorY
     const homeMoved = (): void => {
-      if (home.at) home.move(homeMark && homeMark.line >= 0 ? rowNow() - homeMark.line : Infinity)
+      if (home.at && homeMark?.line !== rowNow()) home.moved()
+    }
+    const beforeCursor = (): string => {
+      const b = t.buffer.active
+      return b.getLine(rowNow())?.translateToString(false, 0, b.cursorX) ?? ''
+    }
+    const markHome = (): void => {
+      homeMark?.dispose()
+      homeMark = t.registerMarker(0) ?? null
+      homeText = beforeCursor()
     }
     /** What was typed since the prompt stands before the cursor: the shell has read it. */
     const typedShows = (): boolean => {
-      const b = t.buffer.active
       if (!typedLine) return false
-      const before = b.getLine(rowNow())?.translateToString(false, 0, b.cursorX)
-      return !!before && showsTyped(before, typedLine)
+      const before = beforeCursor()
+      return before.startsWith(homeText) && showsTyped(before.slice(homeText.length), typedLine)
     }
     /** The local shell itself shows its prompt: nothing a server prints gets here. */
     const homePrompt = (): void => {
@@ -410,11 +420,8 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       t.parser.registerOscHandler(133, (data) => {
         const d = /^D(?:;(-?\d+))?/.exec(data)
         integrated = true
-        if (home.mark(data)) {
-          homeMark?.dispose()
-          homeMark = t.registerMarker(0) ?? null
-          homePrompt()
-        }
+        if (home.mark(data)) homePrompt()
+        if (home.end(data)) markHome()
         if (d) home.leave()
         if (d) prompt(d[1] !== undefined ? Number(d[1]) : null)
         else if (data.startsWith('A')) promptSeen = true
@@ -548,7 +555,9 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       clear: () => {
         old = ''
         kept = null
-        t.clear()
+        const known = home.at && homeMark?.line === rowNow()
+        t.clear() // removes the markers too
+        if (known) markHome()
       },
       reset: () => {
         old = ''

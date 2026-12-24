@@ -61,6 +61,7 @@ describe('Linux / macOS shells', () => {
     // The key of the terminal, not passed on to the programs it starts.
     expect(f['.zshrc']).toContain('133;P;fuyplex=')
     expect(f['.zshrc']).toContain('unset FUY_PROMPT_KEY')
+    expect(f['.zshrc']).toContain('add-zle-hook-widget line-init __fuy_end')
     expect(f['.zshrc'].trim().split('\n').slice(-2)[0]).toBe('ZDOTDIR="${FUY_USER_ZDOTDIR:-$HOME}"')
     expect(f['.zshrc']).not.toContain(ZSH_NOCASE)
     expect(zshFiles(true)['.zshrc']).toContain(ZSH_NOCASE)
@@ -71,5 +72,6 @@ describe('Linux / macOS shells', () => {
     expect(fishInit('')).toContain('--on-event fish_prompt')
     expect(fishInit('')).not.toContain('133;P')
     expect(fishInit('aa11')).toContain('133;P;fuyplex=aa11')
+    expect(fishInit('aa11')).toMatch(/function fish_prompt; __fuy_prompt; .*fuyplex=aa11;end/)
   })
 })
