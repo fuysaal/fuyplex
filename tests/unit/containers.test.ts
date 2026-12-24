@@ -188,8 +188,10 @@ describe('opening a shell', () => {
       ['env', 'TERM=xterm-256color', 'FUYPLEX_TERM=m1'].concat(shell)
     )
     // Not a folder in a container: the shell starts where the container does.
-    for (const startIn of ['C:\\x', "/a'b", '/a\nb', ''])
+    for (const startIn of ['C:\\x', 'a/b', '/a\nb', ''])
       expect(execCommand(web, tools, { startIn }).args.at(-1)).toBe(INNER_SHELL)
+    // The folder is an argument of its own, never part of the script.
+    expect(execCommand(web, tools, { startIn: "/a'b" }).args.slice(-2)).toEqual(['sh', "/a'b"])
   })
   test('the folder of a running container shell', async () => {
     const web = { kind: 'docker', engine: 'docker', id: ID, name: 'web' } as const
@@ -219,7 +221,9 @@ describe('opening a shell', () => {
     ])
     expect(await containerCwd(web, tools, 'm1', says(''))).toBe(null)
     expect(await containerCwd(web, tools, 'm1', says('/x\n', false))).toBe(null)
-    expect(await containerCwd(web, tools, 'm1', says("/it's\n"))).toBe(null)
+    expect(await containerCwd(web, tools, 'm1', says("/it's\n"))).toBe("/it's")
+    expect(await containerCwd(web, tools, 'm1', says('/a\nb\n'))).toBe(null)
+    expect(await containerCwd(web, tools, 'm1', says('a\n'))).toBe(null)
     expect(await containerCwd(web, { docker: null, kubectl: null }, 'm1', says('/x'))).toBe(null)
   })
   test('targets from the renderer are checked', () => {

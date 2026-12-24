@@ -33,7 +33,8 @@ export type TabsAction =
   | { type: 'cycle'; delta: 1 | -1 }
   /** Puts a tab at place `to` (0 = first); the open tab stays the open one. */
   | { type: 'move'; id: string; to: number }
-  | { type: 'split'; dir: Dir; newId: PaneId }
+  /** `at`: the pane to split, when it may no longer be the focused one of the active tab. */
+  | { type: 'split'; dir: Dir; newId: PaneId; at?: PaneId }
   /** Splits the tab's largest pane along its longer side (aspect = width / height of the tab). */
   | { type: 'splitAuto'; newId: PaneId; aspect: number }
   | { type: 'closePane'; paneId: PaneId }
@@ -104,13 +105,17 @@ export function tabsReducer(s: TabsState, a: TabsAction): TabsState {
       tabs.splice(to, 0, s.tabs[from])
       return { ...s, tabs }
     }
-    case 'split':
-      return updateActive(s, (t) => ({
+    case 'split': {
+      const { at } = a
+      const split = (t: Tab): Tab => ({
         ...t,
-        root: splitPane(t.root, t.focused, a.dir, a.newId),
+        root: splitPane(t.root, at ?? t.focused, a.dir, a.newId),
         focused: a.newId,
         zoomed: null
-      }))
+      })
+      if (at === undefined) return updateActive(s, split)
+      return { ...s, tabs: s.tabs.map((t) => (leaves(t.root).includes(at) ? split(t) : t)) }
+    }
     case 'splitAuto':
       return updateActive(s, (t) => {
         const at = roomiest(t.root, a.aspect)

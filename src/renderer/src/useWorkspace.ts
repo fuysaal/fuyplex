@@ -669,7 +669,8 @@ export function useWorkspace(
             const newId = crypto.randomUUID()
             const next: PaneSpec = startIn !== null ? { ...base, startIn } : base
             setSpecs((m) => new Map(m).set(newId, next))
-            dispatch({ type: 'split', dir, newId })
+            // Finding the folder can take a moment: the tab may have changed meanwhile.
+            dispatch({ type: 'split', dir, newId, at: tab.focused })
           }
           if (!pane || !from || ['sftp', 'logs', 'project', 'attach'].includes(from.kind))
             split(null)

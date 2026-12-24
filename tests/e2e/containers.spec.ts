@@ -99,18 +99,22 @@ test('a shell inside a running Docker container', async () => {
 
 test('a split stays in the container, in the folder of the shell', async () => {
   const panes = page.locator('.tab-pane.active .xterm')
-  await page.keyboard.type('mkdir -p "/srv/my app" && cd "/srv/my app" && echo at-$((40+2))\r')
+  // Background processes left by the shell sit in "/": they must not be taken for the shell.
+  await page.keyboard.type(
+    'for i in $(seq 1 90); do (cd / && sleep 90 >/dev/null 2>&1 &); done; ' +
+      'mkdir -p "/srv/it\'s mine" && cd "/srv/it\'s mine" && echo at-$((40+2))\r'
+  )
   await expect.poll(lastTerminal, { timeout: 20000 }).toContain('at-42')
   const before = await panes.count()
   await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(panes).toHaveCount(before + 1, { timeout: 15000 })
   await page.waitForTimeout(1500)
   await page.keyboard.type('echo "[$PWD]" && cat /etc/alpine-release\r')
-  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\[\/srv\/my app\]\s+3\.\d+/)
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\[\/srv\/it's mine\]\s+3\.\d+/)
   await page.screenshot({ path: 'test-results/container-split.png' })
 
   // The folder is gone meanwhile: still a shell in the container.
-  await page.keyboard.type('rmdir "/srv/my app"; echo gone-$((40+3))\r')
+  await page.keyboard.type('rmdir "/srv/it\'s mine"; echo gone-$((40+3))\r')
   await expect.poll(lastTerminal, { timeout: 20000 }).toContain('gone-43')
   await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
   await expect(panes).toHaveCount(before + 2, { timeout: 15000 })

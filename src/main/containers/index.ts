@@ -8,7 +8,6 @@ import type {
   KubePod
 } from '../../shared/containers'
 import { pathDirs } from '../programPath'
-import { isRemoteDir } from '../sessions/remoteShell'
 import type { Session } from '../sessions/types'
 
 /** Runs a CLI without a shell; resolves with its output or the error text. */
@@ -239,19 +238,26 @@ export const INNER_SHELL_IN = `cd "$1" 2>/dev/null; ${INNER_SHELL}`
 export const CONTAINER_MARK = 'FUYPLEX_TERM'
 
 /**
- * Prints the folder of the shell marked with $1: the marked process whose parent is not
- * marked. Needs /proc, so Linux containers only.
+ * Prints the folder of the shell marked with $1. That is the marked process started from
+ * outside the container (parent 0); where the container shares the host's process list, the
+ * one whose parent is not marked. A background process the shell left behind is marked too,
+ * but its parent is 1. Needs /proc, so Linux containers only.
  */
 export const INNER_CWD = [
-  `m="${CONTAINER_MARK}=$1"`,
+  `m="${CONTAINER_MARK}=$1"; f=`,
   'for d in $(grep -l -- "$m" /proc/[0-9]*/environ 2>/dev/null); do d=${d%/environ}',
   'p=$(sed -n "s/^PPid:[^0-9]*//p" "$d/status" 2>/dev/null)',
-  '[ -n "$p" ] || continue',
-  'grep -q -- "$m" "/proc/$p/environ" 2>/dev/null && continue',
-  'readlink "$d/cwd"; break; done'
+  'case "$p" in 0) f=$d; break;; ""|1) continue;; esac',
+  '[ -n "$f" ] || grep -q -- "$m" "/proc/$p/environ" 2>/dev/null || f=$d; done',
+  '[ -n "$f" ] && readlink "$f/cwd"'
 ].join('\n')
 
 const CWD_TIMEOUT = 3000
+
+/** A folder in a container. It is passed as an argument of its own, so quotes are fine. */
+const isInnerDir = (p: unknown): p is string =>
+  // eslint-disable-next-line no-control-regex
+  typeof p === 'string' && /^\/[^\x00-\x1f\x7f]*$/.test(p) && p.length <= 4096
 
 /** Folder of the shell started with `mark` in the target, null when it cannot be told. */
 export async function containerCwd(
@@ -268,7 +274,7 @@ export async function containerCwd(
   if (!cmd) return null
   const r = await exec(cmd.file, cmd.args, CWD_TIMEOUT)
   const dir = r.stdout.replace(/\r?\n$/, '')
-  return r.ok && isRemoteDir(dir) ? dir : null
+  return r.ok && isInnerDir(dir) ? dir : null
 }
 
 /** kubectl's arguments up to the command that runs in the pod. */
@@ -294,7 +300,7 @@ export function execCommand(
   o: { mark?: string; startIn?: string } = {}
 ): { file: string; args: string[] } {
   const env = ['TERM=xterm-256color', ...(o.mark ? [`${CONTAINER_MARK}=${o.mark}`] : [])]
-  const shell = isRemoteDir(o.startIn)
+  const shell = isInnerDir(o.startIn)
     ? ['sh', '-c', INNER_SHELL_IN, 'sh', o.startIn]
     : ['sh', '-c', INNER_SHELL]
   if (t.kind === 'docker') {
