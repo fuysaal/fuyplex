@@ -508,6 +508,8 @@ function shellKind(shell: string): ShellKind {
 const ownPrompt = (key: string): string => `]133;P;fuyplex=${key}`
 /** After the last character of the prompt, where typing starts; also when it is drawn again. */
 const ownPromptEnd = (key: string): string => `${ownPrompt(key)};end`
+/** The shell runs a line now (zsh, bash and fish; however the line was accepted). */
+const ownPromptRun = (key: string): string => `${ownPrompt(key)};run`
 
 /**
  * PowerShell prompt wrapper: reports the current folder (OSC 9;9, as Windows
@@ -559,14 +561,24 @@ const BASH_CWD =
   'printf "\\e]133;D;%s\\a" "$__fuy_rc"; printf "\\e]7;file://%s%s\\e\\\\" "${HOSTNAME:-}" "$PWD"'
 /**
  * bash: the key (see ownPrompt), kept from the programs the shell starts. PS1 only names the
- * variable with the end mark, because some people export PS1.
+ * variable with the end mark, because some people export PS1. Prompt programs (starship) write
+ * PS1 after this, so the mark is added once more at the end of PROMPT_COMMAND.
  */
 const BASH_KEY =
   '; export -n FUY_PROMPT_KEY; [ -z "${FUY_PROMPT_KEY-}" ] || { ' +
   `printf "\\e${ownPrompt('%s')}\\a" "$FUY_PROMPT_KEY"; ` +
-  `printf -v __fuy_end "\\e${ownPromptEnd('%s')}\\a" "$FUY_PROMPT_KEY"; export -n __fuy_end; ` +
-  'case $PS1 in *__fuy_end*) ;; ' +
-  `*) shopt -q promptvars && PS1=$PS1'\\[\${__fuy_end-}\\]';; esac; }`
+  `printf -v __fuy_end "\\e${ownPromptEnd('%s')}\\a" "$FUY_PROMPT_KEY"; ` +
+  `printf -v __fuy_run "\\e${ownPromptRun('%s')}\\a" "$FUY_PROMPT_KEY"; ` +
+  'export -n __fuy_end __fuy_run; ' +
+  '[ -n "${__fuy_tail-}" ] || { __fuy_tail=1; ' +
+  '__fuy_ps() { shopt -q promptvars || return 0; ' +
+  `case $PS1 in *__fuy_end*) ;; *) PS1=$PS1'\\[\${__fuy_end-}\\]';; esac; ` +
+  `case \${PS0-} in *__fuy_run*) ;; *) PS0=\${PS0-}'\${__fuy_run-}';; esac; }; ` +
+  // A bash started from this one may get PROMPT_COMMAND, but neither the key nor __fuy_ps.
+  // (${#PROMPT_COMMAND[@]} is an error under `set -u` when it came as a plain variable.)
+  `__fuy_t='[ -z "\${__fuy_end-}" ] || __fuy_ps'; ` +
+  'if [ -n "${PROMPT_COMMAND[1]+x}" ]; then PROMPT_COMMAND+=("$__fuy_t"); ' +
+  "else PROMPT_COMMAND=${PROMPT_COMMAND-}$'\\n'$__fuy_t; fi; }; __fuy_ps; }"
 /** Saved first: any command before the report (even PS1=…) would reset $?. */
 const BASH_RC = '__fuy_rc=$?; '
 

@@ -366,6 +366,12 @@ describe('shellIntegration', () => {
       expect(env.PROMPT_COMMAND).not.toContain('aa11')
       expect(env.PROMPT_COMMAND).toMatch(/\]7;.*export -n FUY_PROMPT_KEY.*\]133;P;fuyplex=%s/)
       expect(env.PROMPT_COMMAND).toMatch(/fuyplex=%s;end.*export -n __fuy_end.*PS1=/)
+      // Its own line runs, also one accepted by a key not known here; a prompt program may
+      // write PS1 again, so the marks are added once more last.
+      expect(env.PROMPT_COMMAND).toMatch(/fuyplex=%s;run.*export -n __fuy_end __fuy_run;.*PS0=/)
+      expect(env.PROMPT_COMMAND).toMatch(/__fuy_tail=1.*PROMPT_COMMAND\+=\("\$__fuy_t"\)/)
+      // An error under `set -u`.
+      expect(env.PROMPT_COMMAND).not.toContain('#PROMPT_COMMAND[@]')
       if (shell === 'wsl.exe') expect(env.WSLENV).toBe('PROMPT_COMMAND:FUY_PROMPT_KEY')
     }
     // The start-up files of zsh are shared by its terminals: the key comes apart.

@@ -9,6 +9,7 @@ import {
 } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { findTools } from '../../src/main/containers'
@@ -377,6 +378,55 @@ test('Git Bash: Ctrl+J runs a line, and its prompt of two lines is known again',
   await expect(panes).toHaveCount(2, { timeout: 15000 })
   await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ #\s*$/)
   await page.screenshot({ path: 'test-results/gitbash-split.png' })
+})
+
+test('Git Bash: ssh <saved host> from the history is known again after a container', async () => {
+  test.skip(!fs.existsSync('C:\\Program Files\\Git\\bin\\bash.exe'), 'Git Bash only')
+  let calls = 0
+  const server = net.createServer((s) => {
+    calls++
+    s.destroy()
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  try {
+    await page.evaluate(
+      (port) =>
+        window.fuyplex.saveHost({
+          protocol: 'ssh',
+          name: 'e2ehist',
+          host: '127.0.0.1',
+          port,
+          username: 'nobody',
+          group: null,
+          auth: 'password',
+          keyPath: null,
+          secret: 'not-used'
+        } as never),
+      (server.address() as net.AddressInfo).port
+    )
+    await page.getByRole('button', { name: 'Hosts', exact: true }).click()
+    await expect(page.getByText('e2ehist', { exact: true }).first()).toBeVisible()
+    await page.getByRole('button', { name: 'Hosts', exact: true }).click()
+    await page.keyboard.press('ControlOrMeta+Shift+G')
+    await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\$ $/m)
+    // A prompt program that writes PS1 before every prompt, as starship does from .bashrc.
+    await page.keyboard.type(`own() { PS1='own> '; }; PROMPT_COMMAND="own;$PROMPT_COMMAND"\r`)
+    await expect.poll(lastTerminal, { timeout: 10000 }).toMatch(/^own> $/m)
+    await page.keyboard.type('history -s "ssh e2ehist"\r')
+    await page.waitForTimeout(1000)
+    await page.keyboard.type(`docker exec -it ${NAME} sh\r`)
+    await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+    await page.keyboard.type('exit\r')
+    await expect.poll(lastTerminal, { timeout: 10000 }).toMatch(/own>\s*$/)
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowUp')
+    await expect.poll(lastTerminal, { timeout: 10000 }).toMatch(/own> ssh e2ehist\s*$/)
+    await page.waitForTimeout(500)
+    await page.keyboard.press('Enter')
+    await expect.poll(() => calls, { timeout: 15000 }).toBeGreaterThan(0)
+  } finally {
+    server.close()
+  }
 })
 
 test('a batch file opens the container: a split does not run what is typed there', async () => {

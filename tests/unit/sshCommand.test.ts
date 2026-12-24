@@ -182,6 +182,21 @@ describe('HomePrompt', () => {
     expect(p.end(`${own};end`)).toBe(false)
     expect(p.at).toBe(false)
   })
+  it('is not at the prompt once the shell says it runs a line, by whatever key', () => {
+    const p = started()
+    show(p)
+    for (const forged of ['P;fuyplex=;run', 'P;fuyplex=bb22;run', `${own};runx`, 'C']) {
+      p.runs(forged)
+      expect(p.sure, forged).toBe(true)
+    }
+    p.runs(`${own};run`)
+    expect([p.at, p.sure]).toEqual([false, false])
+    p.end(`${own};end`) // the next line of the same command, not a prompt
+    p.echoed()
+    expect(p.sure).toBe(false)
+    show(p)
+    expect(p.sure).toBe(true)
+  })
   it('Ctrl+O, Ctrl+J and pasted lines run a line too', () => {
     const p = started()
     p.mark(own)

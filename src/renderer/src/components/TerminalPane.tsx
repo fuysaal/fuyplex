@@ -389,6 +389,12 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       const before = beforeCursor()
       return before.startsWith(homeText) && showsTyped(before.slice(homeText.length), typedLine)
     }
+    /** A line from history or completion stands at the prompt: the shell has read the key. */
+    const recalledShows = (): boolean => {
+      if (ahead || typedLine !== null) return false // typed ahead: it may run by itself
+      const before = beforeCursor()
+      return before.startsWith(homeText) && before.slice(homeText.length).trim() !== ''
+    }
     /** The local shell itself shows its prompt: nothing a server prints gets here. */
     const homePrompt = (): void => {
       typedLine = ahead ? null : ''
@@ -422,6 +428,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         integrated = true
         if (home.mark(data)) homePrompt()
         if (home.end(data)) markHome()
+        home.runs(data)
         if (d) home.leave()
         if (d) prompt(d[1] !== undefined ? Number(d[1]) : null)
         else if (data.startsWith('A')) promptSeen = true
@@ -672,6 +679,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       if (typed && home.at && typedShows()) home.echoed()
       if (d === '\r' && typed && !pasting && !softLine && sessionId) {
         const command = localCommand()
+        if (command && recalledShows()) home.echoed()
         if (
           command &&
           home.sure &&

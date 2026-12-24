@@ -166,6 +166,11 @@ export class HomePrompt {
     return true
   }
 
+  /** An OSC 133 report: the shell runs a line, also one accepted by a key not known here. */
+  runs(data: string): void {
+    if (this.key !== null && data === `P;fuyplex=${this.key};run`) this.at = false
+  }
+
   /** Text that runs lines (`runsLine`) went to the shell: what it starts may be another machine's shell. */
   ran(text: string): void {
     const lines = text.split(RUNS).length - 1
