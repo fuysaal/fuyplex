@@ -3,7 +3,7 @@
  * start-up integration (folder and exit-code reports) for zsh and fish. bash
  * uses the PROMPT_COMMAND integration shared with Git Bash (pty.ts).
  */
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join as nativeJoin, posix } from 'node:path'
 import type { ShellInfo, ShellKind } from '../../shared/types'
@@ -141,6 +141,7 @@ export function zshDotDir(noCase: boolean): string {
   for (const [name, body] of Object.entries(zshFiles(noCase)))
     writeFileSync(nativeJoin(dir, name), body, { mode: 0o600 })
   zshDirs = { ...zshDirs, [key]: dir }
+  process.once('exit', () => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
 

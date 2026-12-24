@@ -6,26 +6,7 @@ import { runAdminBroker } from './sessions/adminBroker'
 import { requireProgram } from './programPath'
 import { loadNodePty } from './sessions/pty'
 import { DEBUG_SWITCHES } from './testHooks'
-
-const PROFILE_PREFIX = 'fuyplex-admin-'
-
-/** Throwaway profiles of earlier brokers that Windows still held when they ended. */
-function removeOldProfiles(tmp: string, now = Date.now()): void {
-  try {
-    for (const name of fs.readdirSync(tmp)) {
-      if (!name.startsWith(PROFILE_PREFIX)) continue
-      const p = path.join(tmp, name)
-      try {
-        if (now - fs.statSync(p).mtimeMs > 60 * 60_000)
-          fs.rmSync(p, { recursive: true, force: true })
-      } catch {
-        /* in use or already gone */
-      }
-    }
-  } catch {
-    /* no temp folder */
-  }
-}
+import { ADMIN_PROFILE_PREFIX } from './adminProfiles'
 
 /** Entry of the elevated helper (see sessions/elevatedPty.ts). */
 export function startBroker(): void {
@@ -34,8 +15,7 @@ export function startBroker(): void {
   }
   // A throwaway profile: the elevated copy never writes into the user's Fuyplex folder,
   // which would leave files there that the normal app cannot change.
-  removeOldProfiles(os.tmpdir())
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX))
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), ADMIN_PROFILE_PREFIX))
   app.setPath('userData', profile)
   app.disableHardwareAcceleration()
   void runAdminBroker(process.argv, (spec) =>
@@ -50,7 +30,7 @@ export function startBroker(): void {
     try {
       fs.rmSync(profile, { recursive: true, force: true })
     } catch {
-      /* still held by Chromium: removed by a later broker */
+      /* still held by Chromium: removed when the app starts (adminProfiles.ts) */
     }
     // The shell is gone and the pipe is closed. A normal exit can hang on the closed
     // pseudo console (and app.exit does nothing before 'ready'), so the broker ends
