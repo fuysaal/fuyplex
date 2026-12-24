@@ -47,11 +47,15 @@ const KUBE = opts(
 )
 /** `ssh -o` settings that only shape the connection. Others may run a program on this PC. */
 const SSH_SETTINGS =
-  /^(?:AddressFamily|Ciphers|Compression|ConnectionAttempts|ConnectTimeout|ForwardAgent|HostKeyAlgorithms|HostKeyAlias|HostName|IdentitiesOnly|IdentityFile|KexAlgorithms|LogLevel|MACs|PasswordAuthentication|Port|PreferredAuthentications|ProxyJump|PubkeyAcceptedAlgorithms|PubkeyAcceptedKeyTypes|PubkeyAuthentication|RequestTTY|ServerAliveCountMax|ServerAliveInterval|StrictHostKeyChecking|TCPKeepAlive|User|UserKnownHostsFile)\s*[=\s]/i
-/** Not -F (a config file can hold commands), -I (loads a library) and -E (writes a file). */
+  /^(?:AddressFamily|Ciphers|Compression|ConnectionAttempts|ConnectTimeout|ForwardAgent|HostKeyAlgorithms|HostKeyAlias|HostName|IdentitiesOnly|IdentityFile|KexAlgorithms|LogLevel|MACs|PasswordAuthentication|Port|PreferredAuthentications|ProxyJump|PubkeyAcceptedAlgorithms|PubkeyAcceptedKeyTypes|PubkeyAuthentication|RequestTTY|ServerAliveCountMax|ServerAliveInterval|StrictHostKeyChecking|TCPKeepAlive|User|UserKnownHostsFile)(?:\s*=\s*|\s+)[^\s=-]\S*$/i
+/**
+ * Not -F (a config file can hold commands), -I (loads a library) and -E (writes a file).
+ * The value of -J is one word: ssh starts a second ssh with it.
+ */
 const SSH: Options = {
   ...opts('46AaCgKkqtvXxYy', 'BbcDeiJLlmoPpRSw'),
-  allows: (letter, value) => letter !== 'o' || SSH_SETTINGS.test(value.trim())
+  allows: (letter, value) =>
+    letter === 'o' ? SSH_SETTINGS.test(value.trim()) : letter !== 'J' || /^[^\s-]\S*$/.test(value)
 }
 const WSL = opts('', 'du', '', 'distribution user cd shell-type')
 
@@ -59,8 +63,6 @@ const WSL = opts('', 'du', '', 'distribution user cd shell-type')
 function words(line: string): string[] | null {
   // eslint-disable-next-line no-control-regex
   if (/[;&|<>`$(){}*?!#\x00-\x1f\x7f-\x9f]/.test(line)) return null
-  // A program or file on another computer (\\server\share), or an address of one.
-  if (/[\\/]{2}/.test(line)) return null
   const out: string[] = []
   const re = /\s*((?:"[^"]*"|'[^']*'|[^\s"'])+)/gy
   let end = 0
@@ -68,7 +70,9 @@ function words(line: string): string[] | null {
     out.push(m[1].replace(/"([^"]*)"|'([^']*)'/g, (_, a?: string, b?: string) => a ?? b ?? ''))
     end = re.lastIndex
   }
-  return line.slice(end).trim() === '' ? out : null
+  if (line.slice(end).trim() !== '') return null
+  // A program or file on another computer (\\server\share), or an address of one.
+  return out.some((w) => /[\\/]{2}/.test(w)) ? null : out
 }
 
 /** Skips the options at `i`; null for one that is not known. */

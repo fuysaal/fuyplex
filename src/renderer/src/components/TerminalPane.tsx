@@ -632,8 +632,16 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       for (let r = at.row + 1; r <= row; r++) if (!b.getLine(r)?.isWrapped) return null
       return commandAt(ahead ? { row: at.row, col: 0 } : at)
     }
+    /** Where the text at the prompt starts; some may be there already (`again`). */
+    const lineStart = (): { row: number; col: number } => {
+      const b = t.buffer.active
+      const at = b.baseY + b.cursorY
+      const cell = Math.max(0, at * t.cols + b.cursorX - (home.at ? (typedLine ?? '').length : 0))
+      return { row: Math.floor(cell / t.cols), col: cell % t.cols }
+    }
     const dataSub = t.onData((d) => {
       const typed = pasting || performance.now() < userInputUntil
+      const first = lineStart()
       if (d === '\r' && typed && !pasting && !softLine && sessionId) {
         const command = localCommand()
         if (command && !latest.current.broadcasting && latest.current.onCommand?.(command)) {
@@ -670,7 +678,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         promptAt === null &&
         d !== '\r'
       )
-        promptAt = { row: b.baseY + b.cursorY, col: b.cursorX }
+        promptAt = first
       if (
         typed &&
         promptSeen &&
@@ -680,7 +688,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         b.type === 'normal'
       ) {
         cmdStart = performance.now()
-        const at = promptAt ?? { row: b.baseY + b.cursorY, col: b.cursorX }
+        const at = promptAt ?? first
         marks.started(at.row)
         if (latest.current.settings.commandTimeline) {
           const entry = commandLog.start({

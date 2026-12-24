@@ -185,6 +185,29 @@ test('a command the container only shows is not run by a split', async () => {
   await page.screenshot({ path: 'test-results/shown-split.png' })
   await page.keyboard.press('Enter')
   await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/No such container/i)
+
+  // From the history: at the prompt of the split, and still known after a cursor key.
+  await page.waitForTimeout(1000)
+  await page.keyboard.type(`docker exec -it ${NAME} sh\r`)
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+  await page.keyboard.type('exit\r')
+  await page.waitForTimeout(3000)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(1000)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(3000)
+  for (const count of [3, 4]) {
+    await page.keyboard.press('ControlOrMeta+Shift+ArrowDown')
+    await expect(panes).toHaveCount(count, { timeout: 15000 })
+    await expect.poll(lastTerminal, { timeout: 30000 }).toContain(`docker exec -it ${NAME} sh`)
+    await page.waitForTimeout(2000)
+    expect(await lastTerminal()).not.toMatch(/\/ #/)
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('End')
+    await page.waitForTimeout(500)
+    await page.keyboard.press('Enter')
+    await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ #\s*$/)
+  }
 })
 
 test('Ctrl+K: a container by name, /docker and /help', async () => {
