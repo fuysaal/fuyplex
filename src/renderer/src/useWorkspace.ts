@@ -39,8 +39,11 @@ export type PaneSpec =
       startIn?: string
       run?: string
       typed?: string
-      /** Typed at the first prompt of a split, to be where the split pane is; never saved. */
-      again?: string
+      /**
+       * For the first prompt of a split, to be where the split pane is; without `run` the
+       * user has to press Enter. Never saved.
+       */
+      again?: { command: string; run: boolean }
       /** As administrator inside the tab (after UAC); never saved or restored. */
       admin?: boolean
     }
@@ -666,7 +669,7 @@ export function useWorkspace(
               ? {
                   kind: 'local',
                   shell: from.shell,
-                  ...(inside ? { again: inside.command } : {})
+                  ...(inside ? { again: { command: inside.command, run: inside.typed } } : {})
                 }
               : from?.kind === 'ssh'
                 ? { kind: 'ssh', spec: from.spec, from: pane?.sessionId() ?? undefined }

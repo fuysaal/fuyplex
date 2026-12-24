@@ -3,13 +3,26 @@
  * (`docker exec -it web bash`, `ssh me@srv`): a split of that terminal runs it again, to
  * land in the same place. Only commands that are known to just open a shell count: one
  * that does work (`docker exec web rm x`, `ssh srv reboot`) must never run twice.
+ *
+ * A server can print a false prompt report and any text, so what the screen shows may be
+ * its doing: such a command is only put at the prompt of the split, for the user to run.
  */
 
-/** The command that was typed, and the folder of the local shell it was typed in. */
-export type Inside = { command: string; cwd: string | null }
+/**
+ * The command, the folder of the local shell it was given in, and whether the user typed
+ * all of it (else it was read from the screen: history, completion).
+ */
+export type Inside = { command: string; cwd: string | null; typed: boolean }
 
 /** Options a program takes: one-letter switches, one-letter with a value, and long ones. */
-type Options = { on: string; value: string; long: readonly string[]; longValue: readonly string[] }
+type Options = {
+  on: string
+  value: string
+  long: readonly string[]
+  longValue: readonly string[]
+  /** Whether the one-letter option may have this value. */
+  allows?: (letter: string, value: string) => boolean
+}
 
 const opts = (on: string, value: string, long = '', longValue = ''): Options => ({
   on,
@@ -32,13 +45,22 @@ const KUBE = opts(
   'stdin tty quiet insecure-skip-tls-verify',
   'namespace container context cluster user kubeconfig'
 )
-const SSH = opts('46AaCgKkqtvXxYy', 'BbcDEeFIiJLlmoPpRSw')
+/** `ssh -o` settings that only shape the connection. Others may run a program on this PC. */
+const SSH_SETTINGS =
+  /^(?:AddressFamily|Ciphers|Compression|ConnectionAttempts|ConnectTimeout|ForwardAgent|HostKeyAlgorithms|HostKeyAlias|HostName|IdentitiesOnly|IdentityFile|KexAlgorithms|LogLevel|MACs|PasswordAuthentication|Port|PreferredAuthentications|ProxyJump|PubkeyAcceptedAlgorithms|PubkeyAcceptedKeyTypes|PubkeyAuthentication|RequestTTY|ServerAliveCountMax|ServerAliveInterval|StrictHostKeyChecking|TCPKeepAlive|User|UserKnownHostsFile)\s*[=\s]/i
+/** Not -F (a config file can hold commands), -I (loads a library) and -E (writes a file). */
+const SSH: Options = {
+  ...opts('46AaCgKkqtvXxYy', 'BbcDeiJLlmoPpRSw'),
+  allows: (letter, value) => letter !== 'o' || SSH_SETTINGS.test(value.trim())
+}
 const WSL = opts('', 'du', '', 'distribution user cd shell-type')
 
 /** The words of a plain command line, or null when a shell would do more than split it. */
 function words(line: string): string[] | null {
   // eslint-disable-next-line no-control-regex
   if (/[;&|<>`$(){}*?!#\x00-\x1f\x7f-\x9f]/.test(line)) return null
+  // A program or file on another computer (\\server\share), or an address of one.
+  if (/[\\/]{2}/.test(line)) return null
   const out: string[] = []
   const re = /\s*((?:"[^"]*"|'[^']*'|[^\s"'])+)/gy
   let end = 0
@@ -63,6 +85,8 @@ function skip(w: string[], i: number, o: Options): number | null {
     for (let k = 0; k < letters.length; k++) {
       if (o.value.includes(letters[k])) {
         if (k === letters.length - 1) i++ // the value is the next word
+        const value = k === letters.length - 1 ? (w[i] ?? '') : letters.slice(k + 1)
+        if (o.allows && !o.allows(letters[k], value)) return null
         break
       }
       if (!o.on.includes(letters[k])) return null
@@ -91,7 +115,7 @@ function opensShell(w: string[]): boolean {
     case 'ssh':
       // One word after the options is the server; more would be a command to run there.
       i = skip(w, i, SSH)
-      if (i === null || i >= w.length || /RemoteCommand/i.test(w.join(' '))) return false
+      if (i === null || i >= w.length) return false
       i = skip(w, i + 1, SSH)
       return i === w.length
     case 'wsl':

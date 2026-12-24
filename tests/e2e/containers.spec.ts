@@ -152,6 +152,41 @@ test('a typed docker exec: a split opens the same container, and a local shell a
   expect(await lastTerminal()).not.toContain('docker exec')
 })
 
+test('a command the container only shows is not run by a split', async () => {
+  const panes = page.locator('.tab-pane.active .xterm')
+  await page.keyboard.press('ControlOrMeta+T')
+  await expect(panes).toHaveCount(1)
+  await page.waitForTimeout(4000)
+  await page.keyboard.type(`docker exec -it ${NAME} sh`)
+  await page.keyboard.press('Enter')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/\/ # $/m)
+
+  // The program in the container claims to be the prompt of the local shell.
+  const report =
+    process.platform === 'win32' ? ']9;9;"C:/"' : `]7;file://${os.hostname().toLowerCase()}/tmp`
+  const script =
+    `stty raw -echo; printf '\\033${report}\\033\\134'; sleep 1; ` +
+    `printf 'docker exec -it fuyplex-e2e-%s sh' none; sleep 20; stty sane\n`
+  execFileSync(docker!, ['exec', '-i', NAME, 'sh', '-c', 'cat > /tmp/fake'], { input: script })
+  await page.keyboard.type('clear; sh /tmp/fake\r')
+  await page.waitForTimeout(500)
+  // A key that is not text makes Fuyplex read the command from the screen.
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toContain('fuyplex-e2e-none')
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowRight')
+  await expect(panes).toHaveCount(2, { timeout: 15000 })
+  // Shown at the prompt of the split, and run only once the user presses Enter.
+  await expect.poll(lastTerminal, { timeout: 30000 }).toContain('fuyplex-e2e-none sh')
+  await page.waitForTimeout(3000)
+  expect(await lastTerminal()).not.toMatch(/No such container/i)
+  await page.screenshot({ path: 'test-results/shown-split.png' })
+  await page.keyboard.press('Enter')
+  await expect.poll(lastTerminal, { timeout: 20000 }).toMatch(/No such container/i)
+})
+
 test('Ctrl+K: a container by name, /docker and /help', async () => {
   const p = page.getByRole('dialog', { name: 'Quick connect' })
   const options = p.getByRole('option')

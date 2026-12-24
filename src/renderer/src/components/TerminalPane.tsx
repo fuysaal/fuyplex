@@ -286,8 +286,8 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     let typedLine: string | null = ''
     // The command that opened a shell somewhere else from this one, while it runs.
     let inside: Inside | null = null
-    /** For a split of such a terminal: the command to type at the first prompt. */
-    let again: string | null = null
+    /** For a split of such a terminal: the command for the first prompt, until a key is used. */
+    let again: { command: string; run: boolean } | null = null
     // For the next start: text of the last run, and whether anything was run since. An
     // unused terminal keeps the old text as it was, so prompts do not pile up.
     let old = restoredText.get(id)
@@ -304,18 +304,20 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     const atHome = (): void => {
       if (!home.at) return
       inside = null
-      const command = again
+      const next = again
       again = null
       // Keys typed meanwhile are on that line: leave it to the user.
-      if (command === null || ahead || !sessionId) return
-      sentFor(command + '\r')
-      inside = { command, cwd }
-      window.fuyplex.write(sessionId, command + '\r')
+      if (next === null || ahead || !sessionId) return
+      const text = next.run ? next.command + '\r' : next.command
+      sentFor(text)
+      if (next.run) inside = { command: next.command, cwd, typed: true }
+      window.fuyplex.write(sessionId, text)
     }
     /** The text at the prompt has several lines. */
     let manyLines = false
     /** Keeps track of text that did not come from this pane's keyboard (snippet, broadcast). */
     const sentFor = (d: string): void => {
+      again = null
       if (d.includes('\r')) {
         used = true
         home.ran(d)
@@ -641,9 +643,10 @@ export default function TerminalPane(props: Props): React.JSX.Element {
           return
         }
         const opens = command === null ? null : reopens(command)
-        if (opens !== null) inside = { command: opens, cwd }
+        if (opens !== null) inside = { command: opens, cwd, typed: typedLine !== null }
       }
       if (typed) {
+        again = null
         if (softLine || (d !== '\r' && /[\r\n]/.test(d))) manyLines = true
         if (d === '\r' && !softLine) {
           home.ran(d)
