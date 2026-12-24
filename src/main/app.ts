@@ -35,6 +35,7 @@ import os from 'node:os'
 import { ErrorLog, registerErrorLog } from './errorLog'
 import { Onboarding } from './onboarding'
 import { DEBUG_SWITCHES, testHooksAllowed } from './testHooks'
+import { removeOldAdminProfiles } from './adminProfiles'
 import { Vault } from './lock/vault'
 import { LockManager } from './lock/lock'
 import { helloAvailable, helloVerify } from './lock/hello'
@@ -263,6 +264,7 @@ if (!app.requestSingleInstanceLock()) {
     fs.rmSync(editRoot(), { recursive: true, force: true })
     // Scripts that versions up to 0.9.6 wrote for ssh.exe; they ship with the app now.
     fs.rmSync(path.join(app.getPath('userData'), 'askpass'), { recursive: true, force: true })
+    if (process.platform === 'win32') void removeOldAdminProfiles(os.tmpdir())
     // Old session logs go by the chosen retention: now and every hour.
     pruneSessionLogs()
     setInterval(pruneSessionLogs, 60 * 60 * 1000).unref()

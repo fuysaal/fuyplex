@@ -1,11 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import type { TransferUi } from './transfer'
 import {
+  containerCwd,
   createProgramSession,
   execCommand,
   findTools,
   listContainers,
   realExec
 } from './containers'
+import type { Session } from './sessions/types'
 import { containerTitle, isContainerTarget } from '../shared/containers'
 import { registerPasswordManagerIpc } from './pwmanager/ipc'
 import type { PasswordManagers } from './pwmanager'
@@ -704,8 +707,11 @@ export function registerIpc({
       throw new Error('INVALID_ARGS')
     if (!containersOn()) throw new Error('FEATURE_OFF')
     if (manager.full) throw new Error('SESSION_LIMIT')
-    const { file, args } = execCommand(p.target, findTools())
-    let session
+    const target = p.target
+    const tools = findTools()
+    const mark = randomUUID()
+    const { file, args } = execCommand(target, tools, { mark, startIn: optionalDir(p.startIn) })
+    let session: Session
     try {
       session = createProgramSession({
         file,
@@ -719,7 +725,9 @@ export function registerIpc({
       console.error('container spawn failed', err)
       throw new Error('SPAWN_FAILED', { cause: err })
     }
-    const sl = sessionLog(manager, containerTitle(p.target), { cols: p.cols, rows: p.rows })
+    // For a split: it opens in the folder this shell is in.
+    session.cwd = () => containerCwd(target, tools, mark, realExec)
+    const sl = sessionLog(manager, containerTitle(target), { cols: p.cols, rows: p.rows })
     const id = manager.add(session, sl.log, sl.notice)
     sl.bind(id)
     return { id }

@@ -23,6 +23,15 @@ describe('tabsReducer', () => {
     expect(s2.tabs.map((t) => t.id)).toEqual(['t1', 't2'])
     expect(s2.active).toBe('t2')
   })
+  it('a split can name its pane: another tab may be active by then', () => {
+    const s = tabsReducer(three(), { type: 'split', dir: 'row', newId: 'n', at: 't1p' })
+    expect(s.active).toBe('t2')
+    expect(s.tabs[0].focused).toBe('n')
+    expect(s.tabs[0].root.kind).toBe('split')
+    expect(s.tabs[1].root.kind).toBe('leaf')
+    const gone = tabsReducer(three(), { type: 'split', dir: 'row', newId: 'n', at: 'closed' })
+    expect(gone.tabs).toEqual(three().tabs)
+  })
   it('close active activates same index, or previous if last', () => {
     expect(tabsReducer(three(), { type: 'close', id: 't2' }).active).toBe('t3')
     expect(tabsReducer({ ...three(), active: 't3' }, { type: 'close', id: 't3' }).active).toBe('t2')

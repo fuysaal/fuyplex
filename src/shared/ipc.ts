@@ -518,8 +518,16 @@ export interface FuyplexApi {
    * `only` asks one engine and reports the other as not installed.
    */
   containersList(context: string | null, only?: 'docker' | 'k8s'): Promise<ContainerLists>
-  /** A shell inside a container or pod (docker exec / kubectl exec) as a terminal session. */
-  createContainer(target: ContainerTarget, cols: number, rows: number): Promise<{ id: string }>
+  /**
+   * A shell inside a container or pod (docker exec / kubectl exec) as a terminal session.
+   * `startIn` is a folder in the container (one that is gone is ignored).
+   */
+  createContainer(
+    target: ContainerTarget,
+    cols: number,
+    rows: number,
+    startIn?: string
+  ): Promise<{ id: string }>
   /** Password manager tools found on this PC, and the SSH agent's keys. */
   pwmStatus(): Promise<PasswordManagerStatus>
   /** Fetches a reference's password to check it works; only its length comes back. */
