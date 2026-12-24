@@ -8,6 +8,7 @@ import type {
   KubePod
 } from '../../shared/containers'
 import { pathDirs } from '../programPath'
+import { isRemoteDir } from '../sessions/remoteShell'
 import type { Session } from '../sessions/types'
 
 /** Runs a CLI without a shell; resolves with its output or the error text. */
@@ -231,35 +232,80 @@ export async function listContainers(
 /** bash when the image has it, else sh: the same line works in Alpine and Debian images. */
 export const INNER_SHELL = 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'
 
-/** The program and arguments that open a shell in the target (no shell in between). */
-export function execCommand(t: ContainerTarget, tools: Tools): { file: string; args: string[] } {
+/** The same in the folder given as $1; one that is gone leaves the container's own. */
+export const INNER_SHELL_IN = `cd "$1" 2>/dev/null; ${INNER_SHELL}`
+
+/** Variable that marks the processes of one container terminal. */
+export const CONTAINER_MARK = 'FUYPLEX_TERM'
+
+/**
+ * Prints the folder of the shell marked with $1: the marked process whose parent is not
+ * marked. Needs /proc, so Linux containers only.
+ */
+export const INNER_CWD = [
+  `m="${CONTAINER_MARK}=$1"`,
+  'for d in $(grep -l -- "$m" /proc/[0-9]*/environ 2>/dev/null); do d=${d%/environ}',
+  'p=$(sed -n "s/^PPid:[^0-9]*//p" "$d/status" 2>/dev/null)',
+  '[ -n "$p" ] || continue',
+  'grep -q -- "$m" "/proc/$p/environ" 2>/dev/null && continue',
+  'readlink "$d/cwd"; break; done'
+].join('\n')
+
+const CWD_TIMEOUT = 3000
+
+/** Folder of the shell started with `mark` in the target, null when it cannot be told. */
+export async function containerCwd(
+  t: ContainerTarget,
+  tools: Tools,
+  mark: string,
+  exec: Exec
+): Promise<string | null> {
+  const inner = ['sh', '-c', INNER_CWD, 'sh', mark]
+  const cmd =
+    t.kind === 'docker'
+      ? tools.docker && { file: tools.docker.file, args: ['exec', t.id, ...inner] }
+      : tools.kubectl && { file: tools.kubectl, args: [...podArgs(t, []), ...inner] }
+  if (!cmd) return null
+  const r = await exec(cmd.file, cmd.args, CWD_TIMEOUT)
+  const dir = r.stdout.replace(/\r?\n$/, '')
+  return r.ok && isRemoteDir(dir) ? dir : null
+}
+
+/** kubectl's arguments up to the command that runs in the pod. */
+const podArgs = (t: Extract<ContainerTarget, { kind: 'k8s' }>, options: string[]): string[] => [
+  '--context',
+  t.context,
+  'exec',
+  ...options,
+  '-n',
+  t.namespace,
+  t.pod,
+  ...(t.container ? ['-c', t.container] : []),
+  '--'
+]
+
+/**
+ * The program and arguments that open a shell in the target (no shell in between).
+ * `mark` lets containerCwd find it again; `startIn` is a folder in the container.
+ */
+export function execCommand(
+  t: ContainerTarget,
+  tools: Tools,
+  o: { mark?: string; startIn?: string } = {}
+): { file: string; args: string[] } {
+  const env = ['TERM=xterm-256color', ...(o.mark ? [`${CONTAINER_MARK}=${o.mark}`] : [])]
+  const shell = isRemoteDir(o.startIn)
+    ? ['sh', '-c', INNER_SHELL_IN, 'sh', o.startIn]
+    : ['sh', '-c', INNER_SHELL]
   if (t.kind === 'docker') {
     if (!tools.docker) throw new Error('NOT_INSTALLED')
     return {
       file: tools.docker.file,
-      args: ['exec', '-it', '-e', 'TERM=xterm-256color', t.id, 'sh', '-c', INNER_SHELL]
+      args: ['exec', '-it', ...env.flatMap((v) => ['-e', v]), t.id, ...shell]
     }
   }
   if (!tools.kubectl) throw new Error('NOT_INSTALLED')
-  return {
-    file: tools.kubectl,
-    args: [
-      '--context',
-      t.context,
-      'exec',
-      '-it',
-      '-n',
-      t.namespace,
-      t.pod,
-      ...(t.container ? ['-c', t.container] : []),
-      '--',
-      'env',
-      'TERM=xterm-256color',
-      'sh',
-      '-c',
-      INNER_SHELL
-    ]
-  }
+  return { file: tools.kubectl, args: [...podArgs(t, ['-it']), 'env', ...env, ...shell] }
 }
 
 /** A terminal running one program (the container CLI) in a pseudo console. */

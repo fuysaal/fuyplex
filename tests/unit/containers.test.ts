@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import {
+  INNER_CWD,
   INNER_SHELL,
+  INNER_SHELL_IN,
+  containerCwd,
   execCommand,
   explain,
   findTools,
@@ -166,6 +169,58 @@ describe('opening a shell', () => {
         { docker: null, kubectl: null }
       )
     ).toThrow('NOT_INSTALLED')
+  })
+  test('a split: marked, and in a folder of the container', () => {
+    const web = { kind: 'docker', engine: 'docker', id: ID, name: 'web' } as const
+    const pod = {
+      kind: 'k8s',
+      context: 'c',
+      namespace: 'prod',
+      pod: 'web',
+      container: null
+    } as const
+    const o = { mark: 'm1', startIn: '/srv/my app' }
+    const shell = ['sh', '-c', INNER_SHELL_IN, 'sh', '/srv/my app']
+    expect(execCommand(web, tools, o).args).toEqual(
+      ['exec', '-it', '-e', 'TERM=xterm-256color', '-e', 'FUYPLEX_TERM=m1', ID].concat(shell)
+    )
+    expect(execCommand(pod, tools, o).args.slice(8)).toEqual(
+      ['env', 'TERM=xterm-256color', 'FUYPLEX_TERM=m1'].concat(shell)
+    )
+    // Not a folder in a container: the shell starts where the container does.
+    for (const startIn of ['C:\\x', "/a'b", '/a\nb', ''])
+      expect(execCommand(web, tools, { startIn }).args.at(-1)).toBe(INNER_SHELL)
+  })
+  test('the folder of a running container shell', async () => {
+    const web = { kind: 'docker', engine: 'docker', id: ID, name: 'web' } as const
+    const calls: string[][] = []
+    const says =
+      (stdout: string, ok = true): Exec =>
+      async (_f, args) => {
+        calls.push(args)
+        return { ok, stdout, stderr: '' }
+      }
+    expect(await containerCwd(web, tools, 'm1', says('/srv/my app\n'))).toBe('/srv/my app')
+    expect(calls).toEqual([['exec', ID, 'sh', '-c', INNER_CWD, 'sh', 'm1']])
+    const pod = { kind: 'k8s', context: 'c', namespace: 'n', pod: 'p', container: 'x' } as const
+    expect(await containerCwd(pod, tools, 'm1', says('/data\n'))).toBe('/data')
+    expect(calls[1].slice(0, 11)).toEqual([
+      '--context',
+      'c',
+      'exec',
+      '-n',
+      'n',
+      'p',
+      '-c',
+      'x',
+      '--',
+      'sh',
+      '-c'
+    ])
+    expect(await containerCwd(web, tools, 'm1', says(''))).toBe(null)
+    expect(await containerCwd(web, tools, 'm1', says('/x\n', false))).toBe(null)
+    expect(await containerCwd(web, tools, 'm1', says("/it's\n"))).toBe(null)
+    expect(await containerCwd(web, { docker: null, kubectl: null }, 'm1', says('/x'))).toBe(null)
   })
   test('targets from the renderer are checked', () => {
     expect(isContainerTarget({ kind: 'docker', engine: 'docker', id: ID, name: 'web' })).toBe(true)

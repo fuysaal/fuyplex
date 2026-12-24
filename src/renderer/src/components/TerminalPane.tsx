@@ -844,7 +844,7 @@ export default function TerminalPane(props: Props): React.JSX.Element {
         spec.kind === 'attach'
           ? window.fuyplex.attachListener(spec.connId, t.cols, t.rows)
           : spec.kind === 'container'
-            ? window.fuyplex.createContainer(spec.target, t.cols, t.rows)
+            ? window.fuyplex.createContainer(spec.target, t.cols, t.rows, spec.startIn)
             : spec.kind === 'local'
               ? window.fuyplex.createLocal(
                   t.cols,

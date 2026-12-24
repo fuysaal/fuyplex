@@ -152,7 +152,8 @@ const api: FuyplexApi = {
   globalHotkeyStatus: () => invoke(IPC.globalHotkeyStatus),
   serialPorts: () => invoke(IPC.serialPorts),
   containersList: (context, only) => invoke(IPC.containersList, { context, only }),
-  createContainer: (target, cols, rows) => invoke(IPC.createContainer, { target, cols, rows }),
+  createContainer: (target, cols, rows, startIn) =>
+    invoke(IPC.createContainer, { target, cols, rows, startIn }),
   pwmStatus: () => invoke(IPC.pwmStatus),
   pwmTest: (ref) => invoke(IPC.pwmTest, ref),
   pwmItems: (source) => invoke(IPC.pwmItems, source),

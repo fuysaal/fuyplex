@@ -57,7 +57,7 @@ export type PaneSpec =
   | { kind: 'project' }
   | { kind: 'attach'; connId: string; title: string }
   /** A shell in a Docker container or Kubernetes pod (not restored: containers come and go). */
-  | { kind: 'container'; target: ContainerTarget }
+  | { kind: 'container'; target: ContainerTarget; startIn?: string }
 
 type LocalSpec = Extract<PaneSpec, { kind: 'local' }>
 
@@ -653,22 +653,25 @@ export function useWorkspace(
         case 'pane.splitDown': {
           if (!tab) return true
           const dir = action === 'pane.splitRight' ? 'row' : 'column'
-          // A split starts the same kind of terminal (same shell, same server) in
+          // A split starts the same kind of terminal (same shell, server or container) in
           // the folder the focused pane is in; an SFTP pane splits into a local one.
+          // A caught reverse shell is a single connection: a local one opens beside it.
           const from = specsRef.current.get(tab.focused)
           const base: TerminalSpec =
             from?.kind === 'local'
               ? { kind: 'local', shell: from.shell }
               : from?.kind === 'ssh'
                 ? { kind: 'ssh', spec: from.spec, from: pane?.sessionId() ?? undefined }
-                : { kind: 'local' }
+                : from?.kind === 'container'
+                  ? { kind: 'container', target: from.target }
+                  : { kind: 'local' }
           const split = (startIn: string | null): void => {
             const newId = crypto.randomUUID()
             const next: PaneSpec = startIn !== null ? { ...base, startIn } : base
             setSpecs((m) => new Map(m).set(newId, next))
             dispatch({ type: 'split', dir, newId })
           }
-          if (!pane || from?.kind === 'sftp' || from?.kind === 'logs' || from?.kind === 'project')
+          if (!pane || !from || ['sftp', 'logs', 'project', 'attach'].includes(from.kind))
             split(null)
           else void pane.cwd().then(split, () => split(null))
           return true
