@@ -562,7 +562,9 @@ const BASH_CWD =
 /**
  * bash: the key (see ownPrompt), kept from the programs the shell starts. PS1 only names the
  * variable with the end mark, because some people export PS1. Prompt programs (starship) write
- * PS1 after this, so the mark is added once more at the end of PROMPT_COMMAND.
+ * PS1 after this, so the mark is added once more at the end of PROMPT_COMMAND: only when other
+ * steps follow this one, and not with a DEBUG trap (the way to time commands before bash 4.4),
+ * which would take that step for a command of the user. There a split does not guess.
  */
 const BASH_KEY =
   '; export -n FUY_PROMPT_KEY; [ -z "${FUY_PROMPT_KEY-}" ] || { ' +
@@ -570,15 +572,18 @@ const BASH_KEY =
   `printf -v __fuy_end "\\e${ownPromptEnd('%s')}\\a" "$FUY_PROMPT_KEY"; ` +
   `printf -v __fuy_run "\\e${ownPromptRun('%s')}\\a" "$FUY_PROMPT_KEY"; ` +
   'export -n __fuy_end __fuy_run; ' +
-  '[ -n "${__fuy_tail-}" ] || { __fuy_tail=1; ' +
+  '[ -n "${__fuy_tail-}" ] || { ' +
   '__fuy_ps() { shopt -q promptvars || return 0; ' +
   `case $PS1 in *__fuy_end*) ;; *) PS1=$PS1'\\[\${__fuy_end-}\\]';; esac; ` +
   `case \${PS0-} in *__fuy_run*) ;; *) PS0=\${PS0-}'\${__fuy_run-}';; esac; }; ` +
   // A bash started from this one may get PROMPT_COMMAND, but neither the key nor __fuy_ps.
   // (${#PROMPT_COMMAND[@]} is an error under `set -u` when it came as a plain variable.)
   `__fuy_t='[ -z "\${__fuy_end-}" ] || __fuy_ps'; ` +
-  'if [ -n "${PROMPT_COMMAND[1]+x}" ]; then PROMPT_COMMAND+=("$__fuy_t"); ' +
-  "else PROMPT_COMMAND=${PROMPT_COMMAND-}$'\\n'$__fuy_t; fi; }; __fuy_ps; }"
+  // This text ends with "__fuy_ps; }"; the fork of $(trap) runs at most once per shell.
+  'if [ -n "${PROMPT_COMMAND[1]+x}" ] || [[ ${PROMPT_COMMAND-} != *"__fuy_ps; }" ]]; then __fuy_tail=1; ' +
+  'if [ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -lt 44 ] || [ -n "$(trap -p DEBUG)" ]; then :; ' +
+  'elif [ -n "${PROMPT_COMMAND[1]+x}" ]; then PROMPT_COMMAND+=("$__fuy_t"); ' +
+  "else PROMPT_COMMAND=${PROMPT_COMMAND-}$'\\n'$__fuy_t; fi; fi; }; __fuy_ps; }"
 /** Saved first: any command before the report (even PS1=…) would reset $?. */
 const BASH_RC = '__fuy_rc=$?; '
 

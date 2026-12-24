@@ -370,6 +370,9 @@ describe('shellIntegration', () => {
       // write PS1 again, so the marks are added once more last.
       expect(env.PROMPT_COMMAND).toMatch(/fuyplex=%s;run.*export -n __fuy_end __fuy_run;.*PS0=/)
       expect(env.PROMPT_COMMAND).toMatch(/__fuy_tail=1.*PROMPT_COMMAND\+=\("\$__fuy_t"\)/)
+      // ... but not where nothing follows, or where a DEBUG trap would see that step.
+      expect(env.PROMPT_COMMAND.endsWith('__fuy_ps; }')).toBe(true)
+      expect(env.PROMPT_COMMAND).toMatch(/!= \*"__fuy_ps; }" \]\].*-lt 44 .*trap -p DEBUG.*then :; elif/)
       // An error under `set -u`.
       expect(env.PROMPT_COMMAND).not.toContain('#PROMPT_COMMAND[@]')
       if (shell === 'wsl.exe') expect(env.WSLENV).toBe('PROMPT_COMMAND:FUY_PROMPT_KEY')

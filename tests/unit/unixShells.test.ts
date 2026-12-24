@@ -60,7 +60,7 @@ describe('Linux / macOS shells', () => {
     expect(f['.zshrc']).toContain('133;D')
     // The key of the terminal, not passed on to the programs it starts.
     expect(f['.zshrc']).toContain('133;P;fuyplex=')
-    expect(f['.zshrc']).toContain('unset FUY_PROMPT_KEY')
+    expect(f['.zshrc']).toContain('unset FUY_PROMPT_KEY; typeset +x __fuy_key')
     expect(f['.zshrc']).toContain('add-zle-hook-widget line-init __fuy_end')
     expect(f['.zshrc']).toContain('add-zle-hook-widget line-finish __fuy_run')
     expect(f['.zshrc'].trim().split('\n').slice(-2)[0]).toBe('ZDOTDIR="${FUY_USER_ZDOTDIR:-$HOME}"')

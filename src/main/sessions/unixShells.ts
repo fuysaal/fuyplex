@@ -98,8 +98,8 @@ export function defaultUnixShell(
 const ZSH_HOOKS = [
   '__fuy_precmd() { local rc=$?; printf "\\e]133;D;%s\\a" "$rc"; printf "\\e]7;file://%s%s\\e\\\\" "${HOST:-}" "$PWD"; ' +
     '[ -z "$__fuy_key" ] || printf "\\e]133;P;fuyplex=%s\\a" "$__fuy_key"; }',
-  // Kept by this shell only, not passed on to the programs it starts.
-  '__fuy_key=${FUY_PROMPT_KEY:-}; unset FUY_PROMPT_KEY',
+  // Kept by this shell only, not passed on to the programs it starts (also with allexport).
+  '__fuy_key=${FUY_PROMPT_KEY:-}; unset FUY_PROMPT_KEY; typeset +x __fuy_key',
   'autoload -Uz add-zsh-hook && add-zsh-hook precmd __fuy_precmd',
   // The prompt is drawn and typing starts here (keeps a line-init widget of the user).
   '__fuy_end() { printf "\\e]133;P;fuyplex=%s;end\\a" "$__fuy_key"; }',
