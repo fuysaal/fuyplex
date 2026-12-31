@@ -6,12 +6,18 @@ name: linux
 
 on:
   workflow_dispatch:
+    inputs:
+      package_smoke:
+        description: "Test the exact previously built QA packages"
+        type: boolean
+        default: false
   push:
     tags:
       - 'v*'
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.package_smoke }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -65,3 +71,41 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  package-smoke:
+    if: ${{ inputs.package_smoke }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Retrieve exact verified candidate artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52967484381 --repo "$GITHUB_REPOSITORY" --name fuyplex-linux --dir dist
+          printf '%s  %s\n' \
+            1c5e3a9925cdaa1b6c70f00ecd8ebb7987dbcbc7b7b61cd8f6c9e36c93ababe1 dist/Fuyplex-0.9.10-x86_64.AppImage \
+            0b891fa4e1e2f868e3aee8ef96e0b818d6d456b63c1be9ffa9b9917284d68409 dist/Fuyplex-0.9.10-amd64.deb | sha256sum -c -
+      - name: Virtual desktop and isolated keyring
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb gnome-keyring dbus-x11
+      - name: AppImage and DEB payload runtime smoke
+        run: |
+          chmod +x dist/Fuyplex-0.9.10-x86_64.AppImage
+          debroot="$(mktemp -d "$RUNNER_TEMP/fuyplex-deb-XXXXXX")"
+          dpkg-deb --extract dist/Fuyplex-0.9.10-amd64.deb "$debroot"
+          debexe="$(find "$debroot/opt" -type f -name fuyplex -print -quit)"
+          test -n "$debexe" && test -x "$debexe"
+          dbus-run-session -- bash -e -c '
+            echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            export XDG_CURRENT_DESKTOP=GNOME
+            env -u WAYLAND_DISPLAY APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node scripts/qa-package-smoke.cjs dist/Fuyplex-0.9.10-x86_64.AppImage AppImage
+            env -u WAYLAND_DISPLAY xvfb-run -a node scripts/qa-package-smoke.cjs "$1" DEB-extracted-payload
+          ' _ "$debexe"
