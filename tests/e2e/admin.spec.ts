@@ -21,7 +21,7 @@ let tmp: string
 
 test.skip(!WIN, 'Windows administrator terminals')
 
-test.beforeAll(async () => {
+test.beforeEach(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-e2e-admin-'))
   app = await electron.launch({
     args: ['.'],
@@ -36,7 +36,7 @@ test.beforeAll(async () => {
   await waitForShell(page)
 })
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   await app.close()
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
@@ -59,7 +59,8 @@ const lastText = (): Promise<string> =>
     )
   })
 
-test('Admin opens Command Prompt in a tab, run by a separate Fuyplex process', async () => {
+/** Return the broker PID proven by the shell ancestry, without printing its one-time token. */
+const openAdmin = async (): Promise<number> => {
   await page.getByRole('button', { name: 'Choose terminal' }).click()
   await page.getByRole('menuitem', { name: 'Open Command Prompt as administrator' }).click()
   const tab = page.locator('.titlebar .tab').last()
@@ -74,28 +75,35 @@ test('Admin opens Command Prompt in a tab, run by a separate Fuyplex process', a
   // The shell's parent is the broker, not this Fuyplex.
   const mainPid = await app.evaluate(() => process.pid)
   await page.keyboard.type(
-    'powershell -NoProfile -Command "$p=(Get-CimInstance Win32_Process -Filter \\"ProcessId=$PID\\").ParentProcessId; $c=(Get-CimInstance Win32_Process -Filter \\"ProcessId=$p\\").ParentProcessId; (Get-CimInstance Win32_Process -Filter \\"ProcessId=$c\\").CommandLine"\r'
+    'powershell -NoProfile -Command "$p=(Get-CimInstance Win32_Process -Filter \\"ProcessId=$PID\\").ParentProcessId; $c=(Get-CimInstance Win32_Process -Filter \\"ProcessId=$p\\").ParentProcessId; Write-Output (\\"fx-admin-pid=\\"+$c)"\r'
   )
-  await expect.poll(lastText, { timeout: 20_000 }).toContain('--fuyplex-admin-broker')
-  expect(await lastText()).not.toContain(`ProcessId=${mainPid}`)
+  const pidLine = /^fx-admin-pid=(\d+)\s*$/m
+  await expect.poll(lastText, { timeout: 20_000 }).toMatch(pidLine)
+  const pid = Number(pidLine.exec(await lastText())![1])
+  expect(pid).not.toBe(mainPid)
+  expect(brokerAlive(pid)).toBe(true)
+  return pid
+}
+
+/** Only the identified process, and only while it is really the Fuyplex broker. */
+function brokerAlive(pid: number): boolean {
+  const out = execFileSync('powershell.exe', [
+    '-NoProfile',
+    '-Command',
+    `@(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" | Where-Object { $_.CommandLine -like '*--fuyplex-admin-broker*' }).Count`
+  ]).toString()
+  return Number(out.trim() || '0') === 1
+}
+
+test('Admin opens Command Prompt in a tab, run by a separate Fuyplex process', async () => {
+  await openAdmin()
   await page.screenshot({ path: path.resolve('test-results/screens/admin-tab.png') })
 })
 
 test('closing the admin tab ends the broker', async () => {
-  // Only the broker of this app: its pipe name is in the admin tab's own text.
-  const pipe = /fuyplex-admin-[0-9a-f]{32}/.exec(await lastText())?.[0]
-  expect(pipe).toBeTruthy()
-  const brokers = async (): Promise<number> => {
-    const out = execFileSync('powershell.exe', [
-      '-NoProfile',
-      '-Command',
-      `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${pipe}*' -and $_.Name -ne 'powershell.exe' }).Count`
-    ]).toString()
-    return Number(out.trim() || '0')
-  }
-  expect(await brokers()).toBeGreaterThan(0)
+  const pid = await openAdmin()
   await page.keyboard.press('ControlOrMeta+W')
-  await expect.poll(brokers, { timeout: 15_000 }).toBe(0)
+  await expect.poll(() => brokerAlive(pid), { timeout: 15_000 }).toBe(false)
 })
 
 test('No at the UAC prompt closes the tab with a notice', async () => {

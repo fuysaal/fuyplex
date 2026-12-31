@@ -377,7 +377,21 @@ test('the history of a server tab comes back after a restart, above its new prom
   await page.keyboard.press('Control+k')
   await page.locator('.palette-input').fill('Customer')
   await page.keyboard.press('Enter')
+  // Playwright starts a fresh worker (and profile) after a failed test. This
+  // scenario must also work on its own; trust the disposable server on first use.
+  const keyDialog = page.getByRole('dialog', { name: 'New host key' })
+  await expect
+    .poll(async () => (await keyDialog.isVisible()) || /root@[^\n]*#$/.test(await last()), {
+      timeout: 30000
+    })
+    .toBe(true)
+  if (await keyDialog.isVisible()) {
+    await page.waitForTimeout(500) // prompt dialogs ignore input for 400 ms
+    await page.getByRole('button', { name: 'Trust and connect' }).click()
+  }
   await expect.poll(last, { timeout: 30000 }).toMatch(/root@[^\n]*#$/)
+  const known = fs.readFileSync(path.join(tmp, 'known_hosts'), 'utf8')
+  expect(known).toMatch(/127\.0\.0\.1:\d+ SHA256:/)
   await enter('echo kept-$((40+2))')
   await expect.poll(last).toMatch(/\nkept-42\n[^\n]*#$/)
   await app!.close()
@@ -385,5 +399,7 @@ test('the history of a server tab comes back after a restart, above its new prom
   await expect
     .poll(last, { timeout: 30000 })
     .toMatch(/kept-42\nroot@[^\n]*# ?\n\[fuyplex\] restored from the last run\nroot@[^\n]*#$/)
+  await expect(page.getByRole('dialog', { name: 'New host key' })).toHaveCount(0)
+  expect(fs.readFileSync(path.join(tmp, 'known_hosts'), 'utf8')).toBe(known)
   await page.screenshot({ path: test.info().outputPath('restored-ssh.png') })
 })

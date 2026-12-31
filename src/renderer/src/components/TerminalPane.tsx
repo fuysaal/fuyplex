@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal, type IMarker } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -207,6 +207,8 @@ export default function TerminalPane(props: Props): React.JSX.Element {
     )
     t.open(el)
     term.current = t
+    // A newly created terminal has no ref during the layout effect.
+    if (latest.current.focused && !latest.current.hidden && !isModalOpen()) t.focus()
     fit.current = fitAddon
     const terms = window.fuyplex.isE2E ? (window.__fuyplexTerms ??= new Map()) : null
     terms?.set(id, t)
@@ -1070,9 +1072,11 @@ export default function TerminalPane(props: Props): React.JSX.Element {
       resizeKeepingHistory(t, () => fit.current?.fit())
   }, [props.hidden])
 
-  useEffect(() => {
-    if (focused) term.current?.focus()
-  }, [focused])
+  // Returning from an SSH overlay must restore input before the uncovered pane
+  // can receive its first key, rather than waiting for a passive effect.
+  useLayoutEffect(() => {
+    if (focused && !props.hidden && !isModalOpen()) term.current?.focus()
+  }, [focused, props.hidden])
 
   const closeSearch = (): void => {
     setSearchTick(0)
