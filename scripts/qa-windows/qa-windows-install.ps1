@@ -1,3 +1,4 @@
+param([switch]$MsiOnly)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'fuysaal/fuyplex') { throw 'Disposable GitHub Windows runner only' }
 $root=(Resolve-Path .).Path
@@ -33,12 +34,12 @@ $installer=New-Object -ComObject WindowsInstaller.Installer
 function Msi-Property([string]$file,[string]$property){
  $d=$installer.OpenDatabase($file,0)
  $v=$d.OpenView("SELECT " + [char]96 + "Value"+[char]96+" FROM "+[char]96+"Property"+[char]96+" WHERE "+[char]96+"Property"+[char]96+" = '$property'")
- $v.Execute()
+ $null=$v.Execute()
  $r=$v.Fetch()
  if(!$r){throw "MSI property missing: $property"}
  $value=$r.StringData(1)
- $v.Close()
- return $value
+ $null=$v.Close()
+ return [string]$value
 }
 function Msi-State([string]$code){return $installer.ProductState($code)}
 # Old downloads are pinned to public GitHub release digests, not untrusted local files.
@@ -50,7 +51,9 @@ try{
  $oldMsi=Download-Old 'Fuyplex-0.9.9.msi' '02ee1a0a687f03cd13440bf5afa6d2aaa3bed0d8ddf301fb92ee98c4045b7b70'
  $code=Msi-Property $newMsi ProductCode
  $oldCode=Msi-Property $oldMsi ProductCode
- if((Msi-Property $newMsi ProductVersion) -notmatch '^0\.9\.10(\.0)?$'){throw 'Bad MSI ProductVersion'}
+ $version=Msi-Property $newMsi ProductVersion
+ Write-Host "MSI_PRODUCT_VERSION=$version"
+ if($version -notmatch '^0\.9\.10(\.0)?$'){throw "Bad MSI ProductVersion: $version"}
  if((Msi-Property $newMsi UpgradeCode) -ne (Msi-Property $oldMsi UpgradeCode)){throw 'UpgradeCode changed'}
  if($oldCode -eq $code){throw 'ProductCode must change for major upgrade'}
  if((Msi-State $code) -eq 5 -or (Msi-State $oldCode) -eq 5){throw 'Runner has an unexpected pre-existing Fuyplex install'}
@@ -76,6 +79,16 @@ try{
    $cl=Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/x $item /qn /norestart" -Wait -PassThru -WindowStyle Hidden
    if($cl.ExitCode -ne 0){Write-Warning "Runner MSI cleanup exit $($cl.ExitCode)"}
  }}
+}
+if($MsiOnly){
+ $checks | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$proof\installer-results.json"
+ Get-Content -LiteralPath "$proof\installer-results.json"
+ if($checks.msi.status -ne 'PASS'){throw 'MSI is excluded from candidate release'}
+ $release=Join-Path $root 'qa-windows-artifacts'
+ New-Item -ItemType Directory -Path $release -Force|Out-Null
+ Copy-Item -LiteralPath $newMsi -Destination $release
+ Get-ChildItem -LiteralPath $release -File|Get-FileHash -Algorithm SHA256|ForEach-Object{$_.Hash.ToLower()+'  '+[IO.Path]::GetFileName($_.Path)}|Set-Content -LiteralPath "$proof\SHA256SUMS-windows.txt"
+ return
 }
 try{
  $oldSetup=Download-Old 'Fuyplex-0.9.9-setup.exe' '01580dc4cc9704ac8376df4a5f6c6351c4b70a596faee55a0a30aa5114c789b7'
