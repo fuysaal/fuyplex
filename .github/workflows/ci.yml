@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   unit:
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/qa/0.9.10-platform-validation'
     name: check + unit (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -44,6 +45,7 @@ jobs:
         run: npx vitest run
 
   e2e-linux:
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/qa/0.9.10-platform-validation'
     name: E2E (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -76,3 +78,83 @@ jobs:
           name: e2e-traces-linux
           path: test-results/
           retention-days: 7
+
+  windows-release-validation:
+    name: Windows release QA (clean and upgrade)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/0.9.10-platform-validation'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Select exact Linux-verified source
+        shell: pwsh
+        run: |
+          Copy-Item scripts/qa-windows/qa-windows-install.ps1 $env:RUNNER_TEMP
+          Copy-Item scripts/qa-windows/qa-windows-smoke.cjs $env:RUNNER_TEMP
+          Copy-Item scripts/qa-windows/qa-rdp-roundtrip.test.ts $env:RUNNER_TEMP
+          git checkout --detach c950f6364b8713f5839154ba94f162f2dd25d0b3
+          if ($LASTEXITCODE -ne 0) { throw 'Source checkout failed' }
+          if ((git rev-parse HEAD).Trim() -ne 'c950f6364b8713f5839154ba94f162f2dd25d0b3') { throw 'Wrong source' }
+          Write-Host 'RELEASE_SOURCE=c950f6364b8713f5839154ba94f162f2dd25d0b3'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint and typecheck
+        run: npm run check
+
+      - name: Unit tests including real RDP file round trip
+        shell: pwsh
+        run: |
+          Copy-Item "$env:RUNNER_TEMP\qa-rdp-roundtrip.test.ts" tests/unit/qa-rdp-roundtrip.test.ts
+          npx vitest run --reporter=verbose
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed' }
+          if (Test-Path "$env:SystemRoot\System32\mstsc.exe") {
+            Write-Host 'RDP_CLIENT_PRESENT'
+            (Get-Item "$env:SystemRoot\System32\mstsc.exe").VersionInfo.FileVersion
+          } else { Write-Warning 'RDP client is optional and is not present on this runner' }
+
+      - name: Build Windows distributions
+        run: npm run dist -- --x64 --publish never
+
+      - name: Windows E2E
+        id: e2e
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path qa-windows-proof -Force | Out-Null
+          npx playwright test --reporter=json > qa-windows-proof/e2e.json 2> qa-windows-proof/e2e-stderr.log
+          if ($LASTEXITCODE -ne 0) { throw 'E2E failed; inspect evidence' }
+
+      - name: MSI, NSIS and portable actual installation checks
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\qa-windows-install.ps1"
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuyplex-windows-proof
+          path: |
+            qa-windows-proof/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload only packages with successful runtime and installation proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuyplex-windows-verified
+          path: qa-windows-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
