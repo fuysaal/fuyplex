@@ -96,16 +96,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb gnome-keyring dbus-x11
-      - name: AppImage and DEB payload runtime smoke
+      - name: AppImage and installed DEB runtime smoke
         run: |
           chmod +x dist/Fuyplex-0.9.10-x86_64.AppImage
-          debroot="$(mktemp -d "$RUNNER_TEMP/fuyplex-deb-XXXXXX")"
-          dpkg-deb --extract dist/Fuyplex-0.9.10-amd64.deb "$debroot"
-          debexe="$(find "$debroot/opt" -type f -name fuyplex -print -quit)"
-          test -n "$debexe" && test -x "$debexe"
+          sudo apt-get install -y ./dist/Fuyplex-0.9.10-amd64.deb
+          debexe="/opt/Fuyplex/fuyplex"
+          test -x "$debexe"
+          test "$(stat -c '%U:%a' /opt/Fuyplex/chrome-sandbox)" = 'root:4755'
           dbus-run-session -- bash -e -c '
             echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
             export XDG_CURRENT_DESKTOP=GNOME
             env -u WAYLAND_DISPLAY APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node scripts/qa-package-smoke.cjs dist/Fuyplex-0.9.10-x86_64.AppImage AppImage
-            env -u WAYLAND_DISPLAY xvfb-run -a node scripts/qa-package-smoke.cjs "$1" DEB-extracted-payload
+            env -u WAYLAND_DISPLAY xvfb-run -a node scripts/qa-package-smoke.cjs "$1" DEB-installed
           ' _ "$debexe"
