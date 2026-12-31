@@ -70,6 +70,47 @@ test('with redact on, secrets in the log are masked', () => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('masking spans writes and never leaves a raw replay beside the log', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-log-'))
+  try {
+    const log = openSessionLog(dir, 'box', () => {}, { redact: true, cast: { cols: 80, rows: 24 } })
+    log.write('password=demo')
+    log.write('value\r\nnormal\n' + 'x'.repeat(65537))
+    log.write('hidden\npassword=last')
+    log.close()
+    expect(fs.readdirSync(dir)).toEqual([log.name])
+    const text = fs.readFileSync(path.join(dir, log.name!), 'utf8')
+    expect(text).toContain('normal')
+    expect(text).not.toMatch(/demo|value|hidden|last/)
+    expect(text.match(/REDACTED password/g)).toHaveLength(2)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a replay keeps colours but never records split prompt markers', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-log-'))
+  try {
+    const log = openSessionLog(dir, 'box', () => {}, { cast: { cols: 80, rows: 24 } })
+    log.write('\x1b[32mhi\x1b]13')
+    log.write('3;P;fuyplex=' + 'a'.repeat(16))
+    log.write('b'.repeat(16) + ';end\x07ok\x1b[0m\r\n')
+    const cmd = '\x1b]133;P;fuyplex=' + 'a'.repeat(32) + ';echo\x1b\\'
+    for (let i = 1; i < cmd.length; i++) {
+      log.write(cmd.slice(0, i))
+      log.write(cmd.slice(i) + 'done\r\n')
+    }
+    log.close()
+    expect(fs.readFileSync(path.join(dir, log.name!), 'utf8')).not.toContain('aaaaaaaa')
+    const cast = fs.readFileSync(path.join(dir, log.name!.replace(/\.log$/, '.cast')), 'utf8')
+    expect(cast).not.toMatch(/133;P|aaaaaaaa|bbbbbbbb/)
+    expect(cast).toContain('32mhi')
+    expect(cast).toContain('ok')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('ncurses resets, keypad and cursor-save escapes are removed too', () => {
   expect(stripAnsi('a\x1b(Bb\x1b7c\x1b8d\x1b=e\x1b>f')).toBe('abcdef')
 })

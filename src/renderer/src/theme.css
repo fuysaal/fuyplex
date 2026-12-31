@@ -155,11 +155,22 @@ button {
   background: var(--chrome);
   border-bottom: 1px solid var(--border);
   box-sizing: border-box;
-  -webkit-app-region: drag;
   user-select: none;
 }
-.titlebar button,
-.tab {
+/* Keep drag regions out of the scrolling subtree. Chromium reports scrolled
+   descendants outside their viewport in the native window hit map. */
+.titlebar-start,
+.titlebar-end,
+.tabs::after {
+  -webkit-app-region: drag;
+}
+.tabs::after {
+  content: '';
+  flex: 1;
+  margin-left: calc(-1 * var(--space-1));
+  align-self: stretch;
+}
+.titlebar button:not(.tab-strip *) {
   -webkit-app-region: no-drag;
 }
 .titlebar-start,

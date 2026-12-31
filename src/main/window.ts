@@ -19,11 +19,15 @@ export const WINDOW_WEB_PREFERENCES: Electron.WebPreferences = {
   spellcheck: false
 }
 
+/** Only a source run may load Vite with the privileged preload and a relaxed CSP. */
+export const rendererDevUrl = (packaged: boolean, url: string | undefined): string | undefined =>
+  packaged ? undefined : url
+
 let cspInstalled = false
 
 function installCsp(): void {
   // Dev server pages get a relaxed CSP from the vite plugin (HMR needs inline script + ws).
-  if (cspInstalled || process.env['ELECTRON_RENDERER_URL']) return
+  if (cspInstalled) return
   cspInstalled = true
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
@@ -56,7 +60,8 @@ export function createMainWindow(
   /** The window opens for a tab moved out of another one. */
   forMovedTab = false
 ): BrowserWindow {
-  installCsp()
+  const devUrl = rendererDevUrl(app.isPackaged, process.env['ELECTRON_RENDERER_URL'])
+  if (!devUrl) installCsp()
   installPermissionHandlers()
   session.defaultSession.setSpellCheckerLanguages([])
   session.defaultSession.setSpellCheckerEnabled(false)
@@ -88,7 +93,6 @@ export function createMainWindow(
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
-  const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (devUrl) {
     void win.loadURL(devUrl)
   } else {

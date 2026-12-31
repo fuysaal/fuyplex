@@ -115,7 +115,9 @@ export function which(
 /** Preferred shell is usable: on PATH (extensions aware) or an existing absolute path. */
 export function isShellResolvable(preferred: string, whichFn: (exe: string) => boolean): boolean {
   const absolute = IS_WIN ? isAbsoluteWinPath(preferred) : preferred.startsWith('/')
-  return whichFn(preferred) || (absolute && fileExists(preferred))
+  if (absolute) return fileExists(preferred)
+  // A relative path could be found under PATH but executed from the working directory.
+  return !/[\\/:]/.test(preferred) && whichFn(preferred)
 }
 
 /** Runs a helper (wsl -l, vswhere) and returns its text, or null on failure. */
@@ -454,11 +456,29 @@ export function isImportableShell(
   return v === current || shells.some((s) => s.id === v || s.value === v)
 }
 
+/** Probe once per file during the two passes. A refresh must see new installations. */
+export function scanWindowsShells(
+  env: Record<string, string | undefined>,
+  probe: (file: string) => boolean,
+  query: AskFn
+): Promise<ShellInfo[]> {
+  const files = new Map<string, boolean>()
+  const exists = (file: string): boolean => {
+    const known = files.get(file)
+    if (known !== undefined) return known
+    const found = probe(file)
+    files.set(file, found)
+    return found
+  }
+  const onPath = (name: string): boolean => which(name, env, exists)
+  return withAnswers((run) => detectShells(onPath, env, exists, run), query)
+}
+
 /** detectShells with the real helpers; remembered for 30 s (wsl -l can take a second). */
 export const installedShells = remembered(
   async () =>
     IS_WIN
-      ? withAnswers((run) => detectShells(which, process.env, fileExists, run), ask)
+      ? scanWindowsShells(process.env, fileExists, ask)
       : detectUnixShells(process.env, fileExists, etcShells(), process.platform),
   30_000
 )
@@ -482,7 +502,6 @@ export function resolveShell(preferred: string | null, whichFn: (exe: string) =>
 
   // Keep the original PowerShell default for existing users.
   if (whichFn('pwsh.exe')) return 'pwsh.exe'
-  if (whichFn('powershell.exe')) return 'powershell.exe'
   return 'powershell.exe'
 }
 
@@ -565,6 +584,8 @@ const BASH_CWD =
  * PS1 after this, so the mark is added once more at the end of PROMPT_COMMAND: only when other
  * steps follow this one, and not with a DEBUG trap (the way to time commands before bash 4.4),
  * which would take that step for a command of the user. There a split does not guess.
+ * A function does not see the trap (starship runs this text in one), and bash-preexec sets it
+ * after the first prompt: the step looks again on its first run and takes itself out.
  */
 const BASH_KEY =
   '; export -n FUY_PROMPT_KEY; [ -z "${FUY_PROMPT_KEY-}" ] || { ' +
@@ -578,7 +599,13 @@ const BASH_KEY =
   `case \${PS0-} in *__fuy_run*) ;; *) PS0=\${PS0-}'\${__fuy_run-}';; esac; }; ` +
   // A bash started from this one may get PROMPT_COMMAND, but neither the key nor __fuy_ps.
   // (${#PROMPT_COMMAND[@]} is an error under `set -u` when it came as a plain variable.)
-  `__fuy_t='[ -z "\${__fuy_end-}" ] || __fuy_ps'; ` +
+  `__fuy_t='[ -z "\${__fuy_end-}" ] || { [ "\${__fuy_tail-}" != 1 ] || ` +
+  `{ __fuy_tail=2; [ -z "$(trap -p DEBUG)" ] || __fuy_off; }; __fuy_ps; :; }'; ` +
+  // Emptied in place: bash is walking the array (or a copy of the text) at that moment.
+  '__fuy_off() { local i; if [ -n "${PROMPT_COMMAND[1]+x}" ]; then ' +
+  'for i in "${!PROMPT_COMMAND[@]}"; do ' +
+  'PROMPT_COMMAND[i]=${PROMPT_COMMAND[i]/"$__fuy_t"/}; done; ' +
+  'else PROMPT_COMMAND=${PROMPT_COMMAND/"$__fuy_t"/}; fi; }; ' +
   // This text ends with "__fuy_ps; }"; the fork of $(trap) runs at most once per shell.
   'if [ -n "${PROMPT_COMMAND[1]+x}" ] || [[ ${PROMPT_COMMAND-} != *"__fuy_ps; }" ]]; then __fuy_tail=1; ' +
   'if [ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -lt 44 ] || [ -n "$(trap -p DEBUG)" ]; then :; ' +

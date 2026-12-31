@@ -196,8 +196,7 @@ function parseHostInput(p: unknown): HostInput {
 export const logFolder = (s: Settings): string => s.logDir ?? defaultLogDir()
 
 /** Deletes logs past the chosen retention (at start-up, hourly and after a change). */
-export function pruneSessionLogs(): void {
-  const s = loadSettings(app.getPath('userData'))
+export function pruneSessionLogs(s: Settings = loadSettings(app.getPath('userData'))): void {
   try {
     pruneLogs(logFolder(s), retentionMs(s.logRetention, s.logRetentionDays))
   } catch (err) {
@@ -582,8 +581,8 @@ export function registerIpc({
       throw new Error('SHELL_NOT_FOUND')
     // The user's own choices are kept on disk; managed ones are forced on read.
     writeJsonAtomic(path.join(app.getPath('userData'), 'settings.json'), s)
-    pruneSessionLogs()
     const eff = applyPolicy(s)
+    pruneSessionLogs(eff)
     applyGlobalHotkey(eff, () => windows.last())
     applySwitches(eff)
     return eff
@@ -758,8 +757,9 @@ export function registerIpc({
       workspaces,
       knownHosts,
       afterSettings: () => {
-        pruneSessionLogs()
-        applySwitches(loadSettings(app.getPath('userData')))
+        const settings = loadSettings(app.getPath('userData'))
+        pruneSessionLogs(settings)
+        applySwitches(settings)
       },
       lastWindow: () => windows.last()
     })
@@ -983,7 +983,7 @@ export function registerIpc({
         cols: p.cols,
         rows: p.rows,
         startIn,
-        prompt: localPrompt(loadSettings(app.getPath('userData'))),
+        prompt: localPrompt(settings),
         noTelemetry: settings.shellTelemetryOff,
         noCase: settings.caseInsensitiveCd,
         fileColours: settings.listingColors,

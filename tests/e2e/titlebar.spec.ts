@@ -6,6 +6,7 @@ import {
   type Page
 } from '@playwright/test'
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { openGroup } from '../helpers/settingsGroups'
@@ -81,7 +82,7 @@ test('Settings > Reset to defaults loads the defaults; Save applies them', async
 test('many tabs scroll in the bar; "+", settings and window buttons keep their place', async () => {
   const tabs = page.locator('.tabs [data-tab]')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600))
-  for (let n = await tabs.count(); n < 14; n++) {
+  for (let n = await tabs.count(); n < 15; n++) {
     await page.locator('.titlebar').getByRole('button', { name: 'New tab', exact: true }).click()
     await expect(tabs).toHaveCount(n + 1)
   }
@@ -100,6 +101,26 @@ test('many tabs scroll in the bar; "+", settings and window buttons keep their p
     return tab.x >= strip.x - 1 && tab.x + tab.width <= strip.x + strip.width + 1
   }
   await expect.poll(inSight).toBe(true)
+  if (process.platform === 'win32') {
+    // Chromium can report no-drag rectangles outside the scroll viewport.
+    const brand = (await page.locator('.brand').boundingBox())!
+    const [handle, point] = await app.evaluate(({ BrowserWindow, screen }, rect) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      const { x, y } = win.getContentBounds()
+      const p = screen.dipToScreenPoint({
+        x: Math.round(x + rect.x + rect.width / 2),
+        y: Math.round(y + rect.y + rect.height / 2)
+      })
+      return [Number(win.getNativeWindowHandle().readBigUInt64LE()), (p.y << 16) | (p.x & 65535)]
+    }, brand)
+    const hit = execFileSync('powershell.exe', [
+      '-NoProfile',
+      '-Command',
+      `Add-Type -Name Hit -Namespace Test -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);'
+       [Test.Hit]::SendMessage([IntPtr]${handle}, 132, [IntPtr]::Zero, [IntPtr]${point}).ToInt32()`
+    ])
+    expect(hit.toString().trim()).toBe('2') // HTCAPTION
+  }
   await page.screenshot({ path: 'test-results/many-tabs.png' })
   await page.locator('.tab-strip').hover()
   await page.mouse.wheel(0, -5000)

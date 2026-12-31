@@ -163,6 +163,8 @@ function opensShell(w: string[]): boolean {
 
 /** `command` when running it again only opens another shell in the same place, else null. */
 export function reopens(command: string): string | null {
+  // Bash does not split on non-breaking spaces. Treat ambiguous boundaries as unsafe.
+  if (/[^\S ]/.test(command)) return null
   const line = command.trim()
   if (line.length > 2000) return null
   const w = words(line)

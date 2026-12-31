@@ -1,4 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import {
   createPtySession,
   detectShells,
@@ -170,6 +172,25 @@ describe.runIf(process.platform === 'win32')('which / resolveShell with PATHEXT'
     expect(resolveShell('typo', w)).toBe('powershell.exe')
     expect(isShellResolvable('cmd', w)).toBe(true)
     expect(isShellResolvable('typo', w)).toBe(false)
+  })
+
+  test('one shell scan probes each path once across both passes and refreshes on demand', async () => {
+    const { scanWindowsShells } = await import('../../src/main/sessions/pty')
+    const seen = vi.fn((file: string) => file.endsWith('wsl.exe'))
+    const env = { PATH: 'C:\\Windows\\System32;C:\\bin;C:\\bin', SystemRoot: 'C:\\Windows' }
+    const run = vi.fn(async () => 'Ubuntu\nDebian\n')
+    const list = await scanWindowsShells(env, seen, run)
+    expect(list.map((s) => s.id)).toEqual(['wsl', 'wsl:Debian'])
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(new Set(seen.mock.calls.map(([file]) => file)).size).toBe(seen.mock.calls.length)
+    seen.mockImplementation((file) => file.endsWith('cmd.exe'))
+    expect((await scanWindowsShells(env, seen, run)).map((s) => s.id)).toEqual(['cmd'])
+  })
+
+  test('relative program paths cannot escape the PATH search', () => {
+    expect(isShellResolvable('../bin/fake', () => true)).toBe(false)
+    expect(isShellResolvable('.\\fake.exe', () => true)).toBe(false)
+    expect(isShellResolvable('C:fake.exe', () => true)).toBe(false)
   })
 
   test('detects supported shells on PATH and common Windows install paths', () => {
@@ -372,7 +393,9 @@ describe('shellIntegration', () => {
       expect(env.PROMPT_COMMAND).toMatch(/__fuy_tail=1.*PROMPT_COMMAND\+=\("\$__fuy_t"\)/)
       // ... but not where nothing follows, or where a DEBUG trap would see that step.
       expect(env.PROMPT_COMMAND.endsWith('__fuy_ps; }')).toBe(true)
-      expect(env.PROMPT_COMMAND).toMatch(/!= \*"__fuy_ps; }" \]\].*-lt 44 .*trap -p DEBUG.*then :; elif/)
+      expect(env.PROMPT_COMMAND).toMatch(
+        /!= \*"__fuy_ps; }" \]\].*-lt 44 .*trap -p DEBUG.*then :; elif/
+      )
       // An error under `set -u`.
       expect(env.PROMPT_COMMAND).not.toContain('#PROMPT_COMMAND[@]')
       if (shell === 'wsl.exe') expect(env.WSLENV).toBe('PROMPT_COMMAND:FUY_PROMPT_KEY')
@@ -415,6 +438,43 @@ describe.runIf(process.platform === 'win32')('startDir', () => {
 })
 
 describe('bash integration', () => {
+  const bash = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : '/bin/bash'
+  // PROMPT_COMMAND arrays require Bash 5.1. macOS still ships Bash 3.2.
+  const modern =
+    existsSync(bash) &&
+    spawnSync(bash, [
+      '--noprofile',
+      '--norc',
+      '-c',
+      '(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 ))'
+    ]).status === 0
+  test.skipIf(!modern).each(['array', 'string'])(
+    'a wrapped Bash prompt with a DEBUG timer (%s) removes the extra prompt step',
+    async (form) => {
+      const { shellIntegration } = await import('../../src/main/sessions/pty')
+      const { env } = shellIntegration(bash, {}, null, { kind: 'bash', key: 'aa11' })
+      // A wrapper hides DEBUG from the hook. The timer ignores the wrapper itself.
+      const setup = [
+        'hook=$PROMPT_COMMAND',
+        'wrapped() { eval "$hook"; PS1="ready>"; }',
+        'unset __fuy_tail',
+        form === 'array' ? 'PROMPT_COMMAND=(wrapped :)' : 'PROMPT_COMMAND=wrapped',
+        'trap \'case $BASH_COMMAND in wrapped|:) ;; *) echo TIMER:"$BASH_COMMAND";; esac\' DEBUG'
+      ].join('\n')
+      const result = spawnSync(bash, ['--noprofile', '--norc', '-i'], {
+        env: { ...process.env, ...env, HISTFILE: '/dev/null', TERM: 'dumb' },
+        encoding: 'utf8',
+        input: setup + '\ntrue\nfalse\nexit 0\n'
+      })
+      expect(result.status).toBe(0)
+      // Only the first probe can be visible to DEBUG. Later prompts have no extra commands.
+      expect(result.stdout.match(/TIMER:.*$/gm)?.slice(-3)).toEqual([
+        'TIMER:true',
+        'TIMER:false',
+        'TIMER:exit 0'
+      ])
+    }
+  )
   test('the exit code is saved before PS1 is set, so it is not reset to 0', async () => {
     const { shellIntegration } = await import('../../src/main/sessions/pty')
     const prompt = { parts: [], colors: false, fixed: { user: 'u', host: 'h' } } as never

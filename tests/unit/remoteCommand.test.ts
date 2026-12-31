@@ -55,6 +55,8 @@ describe('reopens', () => {
       'kubectl delete pod x',
       'ssh',
       'ssh srv reboot',
+      'ssh -i\u00a0 -oProxyCommand=demo srv',
+      '\u2003ssh srv',
       'ssh -p',
       'ssh -o RemoteCommand=reboot srv',
       'ssh -o "ProxyCommand=calc" srv',

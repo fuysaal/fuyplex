@@ -70,6 +70,11 @@
     "vite": "^8.3.4",
     "vitest": "^5.1.1"
   },
+  "overrides": {
+    "minimatch@>=7": "11.0.31",
+    "tar@^7": "8.2.3",
+    "semver@~7.7.3": "7.8.6"
+  },
   "private": true,
   "dependencies": {
     "node-pty": "^1.1.0",

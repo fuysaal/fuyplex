@@ -137,9 +137,14 @@ if (!app.requestSingleInstanceLock()) {
       now: () => Date.now()
     })
     app.on('before-quit', () => managers.forget())
+    // The lock, first window and hotkey are created in the same synchronous turn.
+    // Later calls must see edits made by the user or another window.
+    const settingsDir = app.getPath('userData')
+    let startup: ReturnType<typeof loadSettings> | undefined = loadSettings(settingsDir)
+    const settings = (): ReturnType<typeof loadSettings> => startup ?? loadSettings(settingsDir)
     const lock = new LockManager({
       vault,
-      settings: () => loadSettings(app.getPath('userData')),
+      settings,
       helloAvailable,
       helloVerify: () => helloVerify(windowHandle(windows.last()), 'Unlock Fuyplex'),
       changed: (s) => {
@@ -192,11 +197,11 @@ if (!app.requestSingleInstanceLock()) {
     const onboarding = new Onboarding(app.getPath('userData'))
     ipcMain.handle(IPC.onboardingGet, () => onboarding.shouldWelcome())
     ipcMain.handle(IPC.onboardingDone, () => onboarding.done(app.getVersion()))
-    registerAiIpc(ipcMain, () => loadSettings(app.getPath('userData')))
+    registerAiIpc(ipcMain, settings)
     const newWindow = (over: BrowserWindow | null, at?: Electron.Point | null): number => {
       const from = over?.getNormalBounds()
       const win = createMainWindow(
-        loadSettings(app.getPath('userData')).theme,
+        settings().theme,
         from &&
           (at
             ? dropBounds(from, at, screen.getDisplayNearestPoint(at).workArea)
@@ -239,7 +244,7 @@ if (!app.requestSingleInstanceLock()) {
     const confirmClose = (win: BrowserWindow, id: number, e: Electron.Event): void => {
       const n = manager.countOf(id)
       if (testHooksAllowed() || n === 0) return
-      if (!loadSettings(app.getPath('userData')).confirmClose) return
+      if (!settings().confirmClose) return
       const choice = dialog.showMessageBoxSync(win, {
         type: 'question',
         buttons: ['Close', 'Cancel'],
@@ -266,7 +271,7 @@ if (!app.requestSingleInstanceLock()) {
     fs.rmSync(path.join(app.getPath('userData'), 'askpass'), { recursive: true, force: true })
     if (process.platform === 'win32') void removeOldAdminProfiles(os.tmpdir())
     // Old session logs go by the chosen retention: now and every hour.
-    pruneSessionLogs()
+    pruneSessionLogs(startup)
     setInterval(pruneSessionLogs, 60 * 60 * 1000).unref()
     // Credentials left by a crash or a quit while Remote Desktop was open.
     if (process.platform === 'win32') void cleanupRdpCredentials(rdpDeps())
@@ -278,7 +283,8 @@ if (!app.requestSingleInstanceLock()) {
         /* folder on a file system without modes */
       }
     }
-    applyGlobalHotkey(loadSettings(app.getPath('userData')), () => windows.last())
+    applyGlobalHotkey(startup, () => windows.last())
+    startup = undefined
   })
 
   // Credentials Fuyplex added for Remote Desktop are removed before the process exits.

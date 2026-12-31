@@ -78,7 +78,7 @@ export class LineStamper {
           continue
         }
         if (ch === ' ' || ch === '\t') {
-          this.pending += ch
+          if (this.pending.length < 65536) this.pending += ch
           continue
         }
         out += `[${clock(new Date(this.now()))}] ${this.pending}`
@@ -197,9 +197,10 @@ export function openSessionLog(
       cast = -1
     }
   }
-  if (opts.cast) {
+  // Raw replays cannot be masked reliably across cursor movements and repaints.
+  if (opts.cast && !opts.redact) {
     try {
-      cast = fs.openSync(castFile, 'wx')
+      cast = fs.openSync(castFile, 'wx', 0o600)
       openLogs.add(castFile)
       const header = {
         version: 2,
@@ -218,15 +219,69 @@ export function openSessionLog(
 
   const stripper = new AnsiStripper()
   const stamper = new LineStamper()
-  // Per-line masking: a secret on one line is caught; a key spread over lines is not
-  // (the exported report redacts the whole text and catches those).
-  const mask = opts.redact ? (t: string): string => redact(t).text : (t: string): string => t
+  // The shell's private OSC 133 markers can span PTY writes. Never replay them.
+  let carry = ''
+  const withoutMarkers = (chunk: string): string => {
+    // CMD uses ST (ESC + backslash), which can itself straddle two writes.
+    const data = (carry + chunk).replace(
+      // eslint-disable-next-line no-control-regex
+      /\x1b\]133;P;fuyplex=[a-f0-9]{32}(?:;end|;run|;echo)?(?:\x07|\x1b\\)/g,
+      ''
+    )
+    carry = ''
+    const last = data.lastIndexOf('\x1b', data.length - 2)
+    const prefix = '\x1b]133;P;fuyplex='
+    if (last >= 0 && data.length - last < 64) {
+      const tail = data.slice(last)
+      if (
+        prefix.startsWith(tail) ||
+        // eslint-disable-next-line no-control-regex
+        (tail.startsWith(prefix) && /^[a-z0-9;]*\x1b?$/.test(tail.slice(prefix.length)))
+      ) {
+        carry = tail
+        return data.slice(0, last)
+      }
+    }
+    if (data.endsWith('\x1b')) {
+      carry = '\x1b'
+      return data.slice(0, -1)
+    }
+    return data
+  }
+  // A token can arrive one keystroke at a time. Bound memory on unterminated lines
+  // and omit the entire oversized line rather than exposing an unmatched suffix.
+  let pending = ''
+  let oversized = false
+  const writeText = (text: string): void => {
+    if (!opts.redact) return put(text)
+    let start = 0
+    let output = ''
+    while (start < text.length) {
+      const newline = text.indexOf('\n', start)
+      const end = newline < 0 ? text.length : newline
+      if (pending.length + end - start > 65536) {
+        oversized = true
+        pending = ''
+      }
+      if (newline < 0) {
+        if (!oversized) pending += text.slice(start)
+        break
+      }
+      output += oversized ? '[REDACTED long line]\n' : pending + text.slice(start, newline + 1)
+      pending = ''
+      oversized = false
+      start = newline + 1
+    }
+    if (output) put(redact(output).text)
+  }
   put(`# Fuyplex session log: ${label}, started ${now.toISOString()}\n`)
   return {
     name,
     write: (data) => {
-      event('o', data)
-      put(mask(stamper.feed(stripper.feed(data))))
+      const visible = withoutMarkers(data)
+      if (!visible) return
+      event('o', visible)
+      writeText(stamper.feed(stripper.feed(visible)))
     },
     resize: (cols, rows) => event('r', `${cols}x${rows}`),
     close: () => {
@@ -240,6 +295,7 @@ export function openSessionLog(
       }
       openLogs.delete(castFile)
       if (!open) return
+      if (pending || oversized) writeText('\n')
       put(`\n# session ended ${new Date().toISOString()}\n`)
       open = false
       openLogs.delete(file)

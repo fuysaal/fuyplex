@@ -1,6 +1,6 @@
 import { existsSync, lstatSync } from 'node:fs'
 import { extname, win32 } from 'node:path'
-import { isAbsoluteWinPath } from '../shared/keyPath'
+import { isAbsoluteWinPath, isNetworkPath } from '../shared/keyPath'
 
 /**
  * Where programs are started from. Windows looks for a bare name ("reg.exe") in the working
@@ -13,16 +13,14 @@ type Env = Record<string, string | undefined>
 const IS_WIN = process.platform === 'win32'
 
 /**
- * existsSync, plus Microsoft Store app aliases (WindowsApps\pwsh.exe): they
- * are reparse points that stat cannot open (EACCES) but lstat sees.
+ * A single lookup also sees Microsoft Store aliases (WindowsApps\pwsh.exe).
+ * These reparse points can deny stat, but lstat sees the alias itself.
  */
 export function fileExists(p: string): boolean {
-  if (existsSync(p)) return true
   try {
-    lstatSync(p)
-    return true
+    return lstatSync(p, { throwIfNoEntry: false }) !== undefined
   } catch {
-    return false
+    return existsSync(p)
   }
 }
 
@@ -36,12 +34,13 @@ export function systemTool(name: string, env: Env = process.env): string {
     : win32.join(system32(env), name)
 }
 
-/** The folders on PATH; relative ones ("." or "bin") are left out. */
+/** Search each local directory once. Probing a UNC share can send Windows credentials. */
 export function pathDirs(env: Env = process.env, win: boolean = IS_WIN): string[] {
   const dirs = (env.PATH ?? env.Path ?? '').split(win ? ';' : ':')
-  return win
-    ? dirs.map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter((d) => isAbsoluteWinPath(d))
+  const local = win
+    ? dirs.map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter((d) => isAbsoluteWinPath(d) && !isNetworkPath(d))
     : dirs.filter((d) => d.startsWith('/'))
+  return [...new Set(local)]
 }
 
 /**
@@ -57,7 +56,7 @@ export function programPath(
   win: boolean = IS_WIN
 ): string {
   if (!win || /[\\/]/.test(exe)) return exe
-  const names = extname(exe) ? [exe, `${exe}.exe`] : [`${exe}.exe`]
+  const names = /\.exe$/i.test(exe) ? [exe] : extname(exe) ? [exe, `${exe}.exe`] : [`${exe}.exe`]
   for (const d of [system32(env), ...pathDirs(env, true)])
     for (const n of names) if (exists(win32.join(d, n))) return win32.join(d, n)
   return exe

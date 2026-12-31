@@ -23,7 +23,7 @@ export function typedAfter(line: string | null, data: string): string | null {
 /** The screen up to the cursor ends with what was typed, or with the first part of it. */
 export function showsTyped(beforeCursor: string, typed: string): boolean {
   const start = typed.trimStart()
-  for (let n = start.length; n >= 2; n--)
+  for (let n = Math.min(start.length, beforeCursor.length); n >= 2; n--)
     if (beforeCursor.endsWith(start.slice(0, n)) && start[n - 1] !== ' ') return true
   return false
 }

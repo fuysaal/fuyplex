@@ -282,7 +282,8 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
         <label className="check">
           <input
             type="checkbox"
-            checked={draft.castRecording}
+            disabled={draft.redactLogs}
+            checked={draft.castRecording && !draft.redactLogs}
             onChange={(e) => onChange({ ...draft, castRecording: e.target.checked })}
           />
           Also record sessions with timing and colours (asciinema .cast, replayable in the Logs tab)
@@ -298,7 +299,9 @@ export default function GeneralPane({ draft, onChange }: Props): React.JSX.Eleme
         </label>
         <p className="hint feature-hint">
           Pattern based and per line: it catches common secrets, not every one. A key spread over
-          several lines is caught only in the exported report.
+          several lines is caught only in the exported report. Masking disables raw .cast recordings
+          and omits lines over 65,536 characters. Changes apply to new sessions. Close existing
+          sessions to stop their recordings.
         </p>
         <label>
           Keep logs for

@@ -53,6 +53,12 @@ describe('finding programs', () => {
     expect(findCloudCli('aws', env, only)).toBeNull()
   })
 
+  test('automatic PATH lookup skips shares, relative paths and duplicate entries', () => {
+    const env = { PATH: 'C:\\bin;\\\\server\\share;.;"C:\\bin";D:\\tools;D:\\tools' }
+    expect(pathDirs(env, true)).toEqual(['C:\\bin', 'D:\\tools'])
+    expect(pathDirs({ PATH: '/bin:../bin:/bin:/usr/bin' }, false)).toEqual(['/bin', '/usr/bin'])
+  })
+
   test('a name found nowhere stays bare', () => {
     expect(programPath('x.exe', { PATH: '.' }, (p) => p === 'x.exe', true)).toBe('x.exe')
   })

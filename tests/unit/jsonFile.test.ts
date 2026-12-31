@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -36,6 +36,26 @@ describe('readJsonSafe', () => {
     fs.writeFileSync(f, '{"y":2}')
     expect(readJsonSafe(f, {})).toEqual({ y: 2 })
   })
+})
+
+it('reads unchanged settings once and notices replacements, deletion and recreation', () => {
+  const file = path.join(dir, 'settings.json')
+  writeJsonAtomic(file, { fontSize: 16 })
+  const read = vi.spyOn(fs, 'readFileSync')
+  try {
+    const first = loadSettings(dir)
+    first.fontSize = 24
+    expect(loadSettings(dir).fontSize).toBe(16)
+    expect(read.mock.calls.filter(([p]) => p === file)).toHaveLength(1)
+    writeJsonAtomic(file, { fontSize: 18 })
+    expect(loadSettings(dir).fontSize).toBe(18)
+    fs.unlinkSync(file)
+    expect(loadSettings(dir).fontSize).toBe(DEFAULT_SETTINGS.fontSize)
+    fs.writeFileSync(file, '{"fontSize":20}')
+    expect(loadSettings(dir).fontSize).toBe(20)
+  } finally {
+    read.mockRestore()
+  }
 })
 
 describe('writeJsonAtomic', () => {

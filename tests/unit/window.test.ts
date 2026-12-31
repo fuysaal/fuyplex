@@ -1,4 +1,9 @@
-import { WINDOW_WEB_PREFERENCES, CSP } from '../../src/main/window'
+import { WINDOW_WEB_PREFERENCES, CSP, rendererDevUrl } from '../../src/main/window'
+test('a packaged window ignores the development server override', () => {
+  const url = 'http://127.0.0.1:5173'
+  expect(rendererDevUrl(true, url)).toBeUndefined()
+  expect(rendererDevUrl(false, url)).toBe(url)
+})
 test('secure web preferences', () => {
   expect(WINDOW_WEB_PREFERENCES).toMatchObject({
     contextIsolation: true,

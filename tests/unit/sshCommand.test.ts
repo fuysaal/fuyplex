@@ -209,6 +209,7 @@ describe('HomePrompt', () => {
   it('sees what was typed before the cursor, also while the last keys are on their way', () => {
     expect(showsTyped('PS C:\\> ssh prod', 'ssh prod')).toBe(true)
     expect(showsTyped('PS C:\\> ssh', 'ssh prod')).toBe(true)
+    expect(showsTyped('> ssh', 'ssh' + 'x'.repeat(65536))).toBe(true)
     for (const [line, typed] of [
       ['PS C:\\> ', 'ssh prod'],
       ['PS C:\\> s', 'ssh prod'],
