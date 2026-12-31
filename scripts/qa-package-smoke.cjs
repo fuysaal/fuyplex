@@ -27,12 +27,23 @@ async function main() {
   try {
     for (const dir of [home, profile, logs]) fs.mkdirSync(dir, { mode: 0o700 })
     fs.writeFileSync(path.join(profile, 'onboarding.json'), JSON.stringify({ welcomeDone: true }))
-    fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
-      shell: '/bin/bash', restoreSession: false, restoreHistory: false,
-      globalHotkeyEnabled: false, confirmClose: false, defaultStartDir: home,
-      sessionLogging: true, logDir: logs, logRetention: 'never', redactLogs: false,
-      castRecording: false, errorReports: false
-    }))
+    fs.writeFileSync(
+      path.join(profile, 'settings.json'),
+      JSON.stringify({
+        shell: '/bin/bash',
+        restoreSession: false,
+        restoreHistory: false,
+        globalHotkeyEnabled: false,
+        confirmClose: false,
+        defaultStartDir: home,
+        sessionLogging: true,
+        logDir: logs,
+        logRetention: 'never',
+        redactLogs: false,
+        castRecording: false,
+        errorReports: false
+      })
+    )
     const startup = [
       'if [[ $- == *i* ]] && [ -t 0 ] && [ -t 1 ]; then',
       '  printf "%s\\n" "$FUYPLEX_SMOKE_MARKER" > "$FUYPLEX_SMOKE_PROOF"',
@@ -44,30 +55,65 @@ async function main() {
     fs.writeFileSync(path.join(home, '.bashrc'), startup, { mode: 0o600 })
     fs.writeFileSync(path.join(home, '.bash_profile'), '. "$HOME/.bashrc"\n', { mode: 0o600 })
     const env = {
-      ...process.env, HOME: home, SHELL: '/bin/bash',
-      XDG_CONFIG_HOME: path.join(root, 'config'), XDG_DATA_HOME: path.join(root, 'data'),
+      ...process.env,
+      HOME: home,
+      SHELL: '/bin/bash',
+      XDG_CONFIG_HOME: path.join(root, 'config'),
+      XDG_DATA_HOME: path.join(root, 'data'),
       XDG_CACHE_HOME: path.join(root, 'cache'),
-      FUYPLEX_USER_DATA: profile, FUYPLEX_SMOKE_PROOF: proof, FUYPLEX_SMOKE_MARKER: marker,
+      FUYPLEX_USER_DATA: profile,
+      FUYPLEX_SMOKE_PROOF: proof,
+      FUYPLEX_SMOKE_MARKER: marker,
       BASH_SILENCE_DEPRECATION_WARNING: '1'
     }
-    for (const key of ['ELECTRON_RENDERER_URL', 'ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS',
-      'FUYPLEX_E2E', 'FUYPLEX_E2E_KEYRING', 'FUYPLEX_E2E_WELCOME', 'GH_TOKEN', 'GITHUB_TOKEN',
-      'ZDOTDIR', 'BASH_ENV', 'ENV']) delete env[key]
-    app = spawn(executable, [], { cwd: root, env, detached: true, stdio: ['ignore', 'ignore', 'pipe'] })
-    app.on('error', err => { spawnError = err })
-    app.stderr.on('data', data => { stderr = (stderr + data).slice(-4000) })
+    for (const key of [
+      'ELECTRON_RENDERER_URL',
+      'ELECTRON_RUN_AS_NODE',
+      'NODE_OPTIONS',
+      'FUYPLEX_E2E',
+      'FUYPLEX_E2E_KEYRING',
+      'FUYPLEX_E2E_WELCOME',
+      'GH_TOKEN',
+      'GITHUB_TOKEN',
+      'ZDOTDIR',
+      'BASH_ENV',
+      'ENV'
+    ])
+      delete env[key]
+    app = spawn(executable, [], {
+      cwd: root,
+      env,
+      detached: true,
+      stdio: ['ignore', 'ignore', 'pipe']
+    })
+    app.on('error', (err) => {
+      spawnError = err
+    })
+    app.stderr.on('data', (data) => {
+      stderr = (stderr + data).slice(-4000)
+    })
     const deadline = Date.now() + 45000
     while (Date.now() < deadline) {
       if (spawnError) throw spawnError
-      if (app.exitCode !== null || app.signalCode !== null) throw Error('Package exited before PTY proof')
+      if (app.exitCode !== null || app.signalCode !== null)
+        throw Error('Package exited before PTY proof')
       const ptyProof = fs.existsSync(proof) && fs.readFileSync(proof, 'utf8').trim() === marker
-      const logged = fs.readdirSync(logs).filter(name => name.endsWith('.log')).some(name =>
-        fs.readFileSync(path.join(logs, name), 'utf8').includes(marker)
-      )
+      const logged = fs
+        .readdirSync(logs)
+        .filter((name) => name.endsWith('.log'))
+        .some((name) => fs.readFileSync(path.join(logs, name), 'utf8').includes(marker))
       if (ptyProof && logged) {
         await sleep(1000)
-        if (app.exitCode !== null || app.signalCode !== null) throw Error('Package exited after PTY proof')
-        console.log('PACKAGE_SMOKE_PASS ' + label + ': interactive PTY + command output in session log; ' + process.platform + '/' + process.arch)
+        if (app.exitCode !== null || app.signalCode !== null)
+          throw Error('Package exited after PTY proof')
+        console.log(
+          'PACKAGE_SMOKE_PASS ' +
+            label +
+            ': interactive PTY + command output in session log; ' +
+            process.platform +
+            '/' +
+            process.arch
+        )
         return
       }
       await sleep(250)
@@ -79,14 +125,27 @@ async function main() {
     throw err
   } finally {
     if (app?.pid) {
-      try { process.kill(-app.pid, 'SIGTERM') } catch {}
+      try {
+        process.kill(-app.pid, 'SIGTERM')
+      } catch {
+        /* process already ended */
+      }
       await sleep(1200)
-      try { process.kill(-app.pid, 'SIGKILL') } catch {}
+      try {
+        process.kill(-app.pid, 'SIGKILL')
+      } catch {
+        /* process already ended */
+      }
     }
     const resolved = fs.realpathSync(root)
-    if (path.dirname(resolved) === base && path.basename(resolved).startsWith('fuyplex-package-smoke-')) {
+    if (
+      path.dirname(resolved) === base &&
+      path.basename(resolved).startsWith('fuyplex-package-smoke-')
+    ) {
       fs.rmSync(resolved, { recursive: true, force: true })
     }
   }
 }
-main().catch(() => { process.exitCode = 1 })
+main().catch(() => {
+  process.exitCode = 1
+})
