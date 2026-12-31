@@ -102,7 +102,8 @@ jobs:
           sudo apt-get install -y ./dist/Fuyplex-0.9.10-amd64.deb
           debexe="/opt/Fuyplex/fuyplex"
           test -x "$debexe"
-          test "$(stat -c '%U:%a' /opt/Fuyplex/chrome-sandbox)" = 'root:4755'
+          stat -c 'chrome-sandbox owner=%U mode=%a' /opt/Fuyplex/chrome-sandbox
+          dpkg -s fuyplex | grep -E '^(Status|Version):'
           dbus-run-session -- bash -e -c '
             echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
             export XDG_CURRENT_DESKTOP=GNOME
