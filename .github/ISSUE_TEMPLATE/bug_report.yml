@@ -24,8 +24,6 @@ body:
         - Windows 10
         - Linux (AppImage)
         - Linux (.deb)
-        - macOS (Apple Silicon)
-        - macOS (built from source)
         - Other
     validations:
       required: true
@@ -33,7 +31,7 @@ body:
     id: os-detail
     attributes:
       label: OS version or distribution
-      placeholder: "Ubuntu 24.04, macOS 15.2, Windows 11 24H2"
+      placeholder: "Ubuntu 24.04, Windows 11 24H2"
   - type: textarea
     id: steps
     attributes:

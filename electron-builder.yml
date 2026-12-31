@@ -83,7 +83,7 @@ linux:
   artifactName: ${productName}-${version}-${arch}.${ext}
 deb:
   maintainer: Fuyplex <noreply@fuyplex.app>
-# macOS: prepared only, not built or tested yet (no Mac). Unsigned until an Apple Developer ID exists.
+# macOS support is postponed. Retain dormant configuration for future testing; no CI or release target.
 mac:
   icon: build/icon.png
   category: public.app-category.developer-tools

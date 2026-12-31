@@ -1,7 +1,7 @@
 # Checks every pull request and every push to main: lint, typecheck and unit
-# tests on Windows, Linux and macOS, plus the Playwright E2E suite on Linux.
+# tests on Windows and Linux, plus the Playwright E2E suite on Linux.
 # It reads no secret and only has read access, so it is safe for pull requests
-# from forks. Release packages are built by linux.yml / mac-experimental.yml.
+# from forks. Release packages are built by linux.yml.
 name: ci
 
 on:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

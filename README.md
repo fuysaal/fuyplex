@@ -4,7 +4,7 @@
 
 # Fuyplex
 
-**A secure, modern SSH client and terminal for Windows, Linux and macOS.**
+**A secure, modern SSH client and terminal for Windows and Linux.**
 
 Free and open source under the Apache 2.0 licence. No account, no licence key, no host limit, and nothing is ever sent anywhere — all data stays on your computer.
 
@@ -67,14 +67,9 @@ chmod +x Fuyplex-<version>-x86_64.AppImage
 sudo apt install ./Fuyplex-<version>-amd64.deb
 ```
 
-### macOS
+### Platform support
 
-The macOS build is **experimental** (Apple Silicon, M1 or later): it passes the full test suite on a macOS CI runner but is not signed or notarized.
-
-1. Download `Fuyplex-<version>-arm64.dmg`, open it and drag Fuyplex to Applications.
-2. macOS blocks the first launch of unsigned apps: right-click Fuyplex → **Open**, or run `xattr -dr com.apple.quarantine /Applications/Fuyplex.app`.
-
-Intel Macs: [build from source](#build-from-source).
+Windows and Linux are the supported platforms. macOS development, testing, and releases are postponed until reliable testing is available. Earlier experimental builds are unsupported.
 
 ### Verify your download (optional)
 
@@ -82,7 +77,6 @@ Each release ships a `SHA256SUMS.txt`. To confirm a file is intact:
 
 ```bash
 sha256sum -c SHA256SUMS.txt     # Linux
-# macOS: shasum -a 256 -c SHA256SUMS.txt
 ```
 
 > Builds are unsigned, so your operating system may warn you on first launch. On Windows, click **More info → Run anyway**. This is expected for an independent, open-source application.
@@ -93,7 +87,7 @@ sha256sum -c SHA256SUMS.txt     # Linux
 
 - [Node.js](https://nodejs.org/) 20 or newer
 - npm (bundled with Node.js)
-- A C/C++ toolchain for native modules (build tools on Windows, `build-essential` on Linux, Xcode command-line tools on macOS)
+- A C/C++ toolchain for native modules (build tools on Windows, `build-essential` on Linux)
 
 ### Steps
 
@@ -108,7 +102,6 @@ npm run dev
 # Produce an installer for your platform
 npm run dist          # Windows
 npm run dist:linux    # Linux
-npm run dist:mac      # macOS (experimental)
 ```
 
 The packaged output is written to `dist/`.
