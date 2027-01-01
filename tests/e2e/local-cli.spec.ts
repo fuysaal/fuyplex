@@ -14,8 +14,10 @@ interface Result {
 const call = (profile: string, args: string[]): Promise<Result> =>
   new Promise((resolve) => {
     execFile(
-      process.execPath,
-      [path.resolve('out/main/cliEntry.js'), ...args],
+      process.env.FUYPLEX_TEST_PACKAGED_CLI || process.execPath,
+      process.env.FUYPLEX_TEST_PACKAGED_CLI
+        ? args
+        : [path.resolve('out/main/cliEntry.js'), ...args],
       {
         env: { ...process.env, FUYPLEX_CLI_PROFILE: profile },
         windowsHide: true,
@@ -73,7 +75,12 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
     expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ restoreSession: false }))
     app = await electron.launch({
-      args: ['.'],
+      ...(process.env.FUYPLEX_TEST_PACKAGED_APP
+        ? {
+            executablePath: process.env.FUYPLEX_TEST_PACKAGED_APP,
+            args: process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []
+          }
+        : { args: ['.'] }),
       env: { ...process.env, FUYPLEX_USER_DATA: profile, FUYPLEX_E2E: '1' }
     })
     const page = await app.firstWindow()

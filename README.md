@@ -146,7 +146,7 @@ If you find a security problem, please report it privately through the repositor
 
 Enable **Settings > Features > Local command-line automation (CLI)** and select the saved SSH hosts individually. Fuyplex must already be open and unlocked. The command does not open or focus a window. Disabling the feature or locking the app closes the local endpoint and cancels outstanding requests.
 
-On Linux, use the installed `fuyplex` executable (or run the AppImage with the CLI arguments). On Windows, use the console launcher in the installed/extracted application's `bin\fuyplex.exe` directory. Add that bin directory to PATH yourself if you want to type `fuyplex` from any terminal; the app does not change PATH. The portable extraction path only exists while the portable app is running.
+On Linux, use `bin/fuyplex` inside the installed or extracted application directory (for example, in `/opt/Fuyplex` after a deb install). An AppImage must be extracted to use this launcher; direct AppImage CLI invocation is not supported. On Windows, use `bin\fuyplex.exe` inside the installed or extracted application directory. Add the corresponding bin directory to PATH yourself, before any GUI launcher, if you want to type `fuyplex` from any terminal. The app does not change PATH. The Windows portable extraction path only exists while the portable app is running.
 
 Examples:
 

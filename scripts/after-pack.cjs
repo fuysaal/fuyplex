@@ -12,6 +12,7 @@ exports.default = async function afterPack(context, compileWindowsCli = buildWin
     if (target.name === 'portable') target.options.packElevateHelper = false
   }
   if (context.electronPlatformName === 'win32') compileWindowsCli(context.appOutDir)
+  if (context.electronPlatformName === 'linux') buildLinuxCli(context.appOutDir)
   if (context.electronPlatformName !== 'darwin') return
   const app = fs.readdirSync(context.appOutDir).find((n) => n.endsWith('.app'))
   if (!app) throw new Error(`afterPack: no .app in ${context.appOutDir}`)
@@ -51,4 +52,15 @@ function buildWindowsCli(appOutDir) {
     ],
     { windowsHide: true, stdio: 'pipe' }
   )
+}
+
+function buildLinuxCli(appOutDir) {
+  const bin = path.join(appOutDir, 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  const launcher = path.join(bin, 'fuyplex')
+  const source = path.join(__dirname, '..', 'build', 'cli', 'fuyplex-linux.sh')
+  fs.writeFileSync(launcher, fs.readFileSync(source, 'utf8').replace(/\r\n/g, '\n'), {
+    mode: 0o755
+  })
+  fs.chmodSync(launcher, 0o755)
 }
