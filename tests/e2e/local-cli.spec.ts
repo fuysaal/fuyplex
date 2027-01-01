@@ -73,7 +73,7 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
     )
     expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ restoreSession: false }))
-    const launchDev = () =>
+    const launchDev = (): Promise<ElectronApplication> =>
       electron.launch({
         args: ['.'],
         env: { ...process.env, FUYPLEX_USER_DATA: profile, FUYPLEX_E2E: '1' }
