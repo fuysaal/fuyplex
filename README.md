@@ -50,7 +50,7 @@ Download the file for your system from the [latest release](https://github.com/f
 2. Double-click it and follow the installer. Fuyplex installs for the current user — no admin rights needed.
 3. Launch it from the Start menu.
 
-Prefer not to install? Download `Fuyplex-<version>.exe` (portable) and just run it. An `.msi` is also provided for managed/enterprise deployment.
+Prefer not to install? Download `Fuyplex-<version>.exe` (portable) and just run it. An MSI is not available in v0.9.10.
 
 ### Linux
 
