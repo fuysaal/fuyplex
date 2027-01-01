@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from '@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { Server, utils, type Connection } from 'ssh2'
 import { KnownHosts, fingerprint } from '../../src/main/store/knownHosts'
 
@@ -63,6 +63,7 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
     )
   })
   let app: ElectronApplication | undefined
+  let packaged: ChildProcess | undefined
   try {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const addr = server.address()
@@ -74,16 +75,13 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
     )
     expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ restoreSession: false }))
-    app = await electron.launch({
-      ...(process.env.FUYPLEX_TEST_PACKAGED_APP
-        ? {
-            executablePath: process.env.FUYPLEX_TEST_PACKAGED_APP,
-            args: process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []
-          }
-        : { args: ['.'] }),
-      env: { ...process.env, FUYPLEX_USER_DATA: profile, FUYPLEX_E2E: '1' }
-    })
-    const page = await app.firstWindow()
+    const launchDev = () =>
+      electron.launch({
+        args: ['.'],
+        env: { ...process.env, FUYPLEX_USER_DATA: profile, FUYPLEX_E2E: '1' }
+      })
+    app = await launchDev()
+    let page = await app.firstWindow()
     await page.waitForSelector('.tab-pane.active .xterm')
     expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
     const host = await page.evaluate(
@@ -121,19 +119,84 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
     expect(audit).not.toContain('fixture-stdout')
     expect(audit).not.toContain('whoami')
     expect(audit).toContain('commandHmacSha256')
+    const packagedPath = process.env.FUYPLEX_TEST_PACKAGED_APP
+    if (packagedPath) {
+      // Packaged builds disable Node inspector fuses deliberately. Playwright's
+      // electron.launch cannot attach to that debugger. Seed an isolated profile
+      // with the dev app, then exercise the unmodified shipped executable.
+      await app.close()
+      app = undefined
+      packaged = spawnPackaged(packagedPath, profile)
+      await expect
+        .poll(
+          async () => {
+            if (packaged?.exitCode !== null || packaged?.signalCode !== null)
+              throw new Error('Packaged app exited during startup')
+            return (await call(profile, ['hosts', '--json'])).code
+          },
+          { timeout: 20000 }
+        )
+        .toBe(0)
+      const packagedList = await call(profile, ['hosts', '--json'])
+      expect(JSON.parse(packagedList.stdout)).toEqual([{ id: host.id, name: 'CLI fixture' }])
+      expect((await call(profile, ['exec', 'other', '--', 'whoami'])).code).toBe(125)
+      expect(await call(profile, ['exec', 'CLI fixture', '--', 'whoami'])).toEqual({
+        code: 7,
+        stdout: 'fixture-stdout\n',
+        stderr: 'fixture-stderr\n'
+      })
+      expect(commands).toEqual(["'whoami'", "'whoami'"])
+      await stopPackaged(packaged)
+      packaged = undefined
+      expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
+      app = await launchDev()
+      page = await app.firstWindow()
+      await page.waitForSelector('.tab-pane.active .xterm')
+    }
+    const dispatched = commands.length
     await page.evaluate(async () => {
       await window.fuyplex.setMasterPassword(null, 'fixture-only-master-password')
       await window.fuyplex.lockNow()
     })
     expect((await call(profile, ['exec', 'CLI fixture', '--', 'whoami'])).code).toBe(125)
-    expect(commands).toHaveLength(1)
+    expect(commands).toHaveLength(dispatched)
     await app.close()
     app = undefined
     expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
   } finally {
+    await stopPackaged(packaged)
     await app?.close()
     for (const conn of conns) conn.end()
     await new Promise<void>((resolve) => server.close(() => resolve()))
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
   }
 })
+
+// Never enable the inspector or disable Electron sandboxing for the release build.
+function spawnPackaged(executable: string, profile: string): ChildProcess {
+  const child = spawn(
+    executable,
+    process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : [],
+    {
+      env: { ...process.env, FUYPLEX_USER_DATA: profile },
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'pipe']
+    }
+  )
+  child.stderr?.on('data', (data: Buffer) => process.stderr.write(data))
+  child.on('error', (error) => process.stderr.write(String(error)))
+  return child
+}
+
+async function stopPackaged(child: ChildProcess | undefined): Promise<void> {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  child.kill()
+  await Promise.race([
+    ended,
+    new Promise<void>((_resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Packaged app did not exit')), 10000)
+      timer.unref()
+    })
+  ])
+}
