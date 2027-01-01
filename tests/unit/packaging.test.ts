@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 // electron-builder replaces (does not merge) the top-level `files` list with a platform's
 // own: sources and tests then end up in the package (happened once, 2026-12-03).
@@ -28,13 +28,16 @@ test('programs Fuyplex never runs are not packaged', () => {
 
 test('the portable package leaves out elevate.exe too', async () => {
   const hook = createRequire(import.meta.url)(path.resolve('scripts/after-pack.cjs')) as {
-    default: (context: unknown) => Promise<void>
+    default: (context: unknown, compileWindowsCli?: (dir: string) => void) => Promise<void>
   }
   const targets = [
     { name: 'nsis', options: {} },
     { name: 'portable', options: {} }
   ]
-  await hook.default({ electronPlatformName: 'win32', targets })
+  const compile = vi.fn()
+  const appOutDir = path.resolve('test-package-output')
+  await hook.default({ electronPlatformName: 'win32', targets, appOutDir }, compile)
+  expect(compile).toHaveBeenCalledExactlyOnceWith(appOutDir)
   expect(targets[1].options).toEqual({ packElevateHelper: false })
   expect(targets[0].options).toEqual({})
 })

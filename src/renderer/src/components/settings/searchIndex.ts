@@ -194,6 +194,11 @@ export const SETTINGS_INDEX: readonly SettingsEntry[] = [
     text: 'Password managers: sign in with 1Password, Bitwarden or KeePassXC',
     terms: 'vault keepass op bw switch off'
   },
+  {
+    pane: 'Features',
+    text: 'Local command-line automation (CLI)',
+    terms: 'ssh exec headless hosts automation root sudo'
+  },
   { pane: 'Features', text: 'Snippets and macros', terms: 'saved commands' },
   {
     pane: 'General',

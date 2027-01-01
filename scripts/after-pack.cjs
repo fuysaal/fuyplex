@@ -7,34 +7,11 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { fixPtyPerms } = require('./pty-perms.cjs')
 
-exports.default = async function afterPack(context) {
+exports.default = async function afterPack(context, compileWindowsCli = buildWindowsCli) {
   for (const target of context.targets ?? []) {
     if (target.name === 'portable') target.options.packElevateHelper = false
   }
-  if (context.electronPlatformName === 'win32') {
-    const bin = path.join(context.appOutDir, 'bin')
-    fs.mkdirSync(bin, { recursive: true })
-    const compiler = path.join(
-      process.env.SystemRoot || 'C:\\Windows',
-      'Microsoft.NET',
-      'Framework64',
-      'v4.0.30319',
-      'csc.exe'
-    )
-    const source = path.join(__dirname, '..', 'build', 'cli', 'FuyplexCli.cs')
-    execFileSync(
-      compiler,
-      [
-        '/nologo',
-        '/target:exe',
-        '/platform:x64',
-        '/optimize+',
-        '/out:' + path.join(bin, 'fuyplex.exe'),
-        source
-      ],
-      { windowsHide: true, stdio: 'pipe' }
-    )
-  }
+  if (context.electronPlatformName === 'win32') compileWindowsCli(context.appOutDir)
   if (context.electronPlatformName !== 'darwin') return
   const app = fs.readdirSync(context.appOutDir).find((n) => n.endsWith('.app'))
   if (!app) throw new Error(`afterPack: no .app in ${context.appOutDir}`)
@@ -49,4 +26,29 @@ exports.default = async function afterPack(context) {
     if ((fs.statSync(f).mode & 0o111) === 0) throw new Error(`afterPack: ${f} is not executable`)
     console.log(`  • spawn-helper executable: ${path.relative(context.appOutDir, f)}`)
   }
+}
+
+function buildWindowsCli(appOutDir) {
+  const bin = path.join(appOutDir, 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  const compiler = path.join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'Microsoft.NET',
+    'Framework64',
+    'v4.0.30319',
+    'csc.exe'
+  )
+  const source = path.join(__dirname, '..', 'build', 'cli', 'FuyplexCli.cs')
+  execFileSync(
+    compiler,
+    [
+      '/nologo',
+      '/target:exe',
+      '/platform:x64',
+      '/optimize+',
+      '/out:' + path.join(bin, 'fuyplex.exe'),
+      source
+    ],
+    { windowsHide: true, stdio: 'pipe' }
+  )
 }
