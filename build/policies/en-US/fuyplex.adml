@@ -7,6 +7,9 @@
       <string id="Fuyplex">Fuyplex</string>
       <string id="SUPPORTED_Fuyplex_0_4">Fuyplex 0.4 and later</string>
       <string id="SUPPORTED_Fuyplex_0_6">Fuyplex 0.6 and later</string>
+      <string id="SUPPORTED_Fuyplex_0_10">Fuyplex 0.10 and later</string>
+      <string id="DisableLocalCLI">Disable local command-line automation</string>
+      <string id="DisableLocalCLI_Explain">Users cannot enable the local CLI or execute SSH commands through it. The app lock and other policies still apply. Machine policy wins over user policy.</string>
       <string id="DisableAI">Turn off the local AI assistant</string>
       <string id="DisableAI_Explain">Fuyplex does not offer the local AI assistant (Ollama) and users cannot turn it on. Machine policy wins over user policy.</string>
       <string id="DisableReverseShellListener">Turn off the reverse-shell listener</string>

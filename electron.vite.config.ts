@@ -17,7 +17,13 @@ const devCsp = {
 export default defineConfig({
   main: {
     // Minify the main process too (electron-vite leaves it unminified by default).
-    build: { minify: true }
+    build: {
+      minify: true,
+      rollupOptions: {
+        input: { index: resolve('src/main/index.ts'), cliEntry: resolve('src/main/cli/entry.ts') },
+        output: { chunkFileNames: '[name]-[hash].js' }
+      }
+    }
   },
   preload: {
     build: { minify: true }

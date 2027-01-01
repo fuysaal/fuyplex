@@ -42,6 +42,7 @@ import { helloAvailable, helloVerify } from './lock/hello'
 import { cascade, Windows } from './windows'
 import { dropBounds, onStrip, TabMoves } from './tabMoves'
 import { guardIpc, registerLockIpc, windowHandle } from './lock/ipc'
+import { LocalCli } from './cli/localCli'
 
 const windows = new Windows()
 const send = (ch: string, payload: unknown, owner?: number): void =>
@@ -142,6 +143,7 @@ if (!app.requestSingleInstanceLock()) {
     const settingsDir = app.getPath('userData')
     let startup: ReturnType<typeof loadSettings> | undefined = loadSettings(settingsDir)
     const settings = (): ReturnType<typeof loadSettings> => startup ?? loadSettings(settingsDir)
+    const cliRef: { current?: LocalCli } = {}
     const lock = new LockManager({
       vault,
       settings,
@@ -150,6 +152,7 @@ if (!app.requestSingleInstanceLock()) {
       changed: (s) => {
         // Unlocked password managers are forgotten with the lock.
         if (s.locked) managers.forget()
+        cliRef.current?.refresh()
         send(IPC.lockChanged, s)
       }
     })
@@ -158,7 +161,10 @@ if (!app.requestSingleInstanceLock()) {
     guardIpc(
       ipcMain,
       () => lock.isLocked(),
-      () => lock.settingsChanged()
+      () => {
+        lock.settingsChanged()
+        cliRef.current?.refresh()
+      }
     )
     registerLockIpc(ipcMain, { lock, vault, hosts })
     // Lock when Windows locks or sleeps, and after the idle time (checked every 15 s).
@@ -166,6 +172,8 @@ if (!app.requestSingleInstanceLock()) {
     powerMonitor.on('suspend', () => lock.lock())
     setInterval(() => lock.idle(powerMonitor.getSystemIdleTime()), 15_000).unref()
     const knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'known_hosts'))
+    cliRef.current = new LocalCli(settingsDir, hosts, knownHosts, lock)
+    app.on('before-quit', () => cliRef.current?.stop())
     // No default menu: its accelerators (Ctrl+R/W/M, devtools) would bypass Fuyplex's keymap.
     // macOS needs one for ⌘Q, ⌘H and ⌘C/⌘V/⌘A in text fields; the terminal's own shortcuts
     // call preventDefault, so the menu never handles a key twice. No ⌘W / ⌘R items.
@@ -261,6 +269,7 @@ if (!app.requestSingleInstanceLock()) {
       }
     }
     openWindow()
+    cliRef.current.refresh()
     // Housekeeping comes after the first window so it does not delay it. Still in the same
     // turn: no request from the window is answered before the leftovers are gone.
     // The installer copy from the last update has run by now.

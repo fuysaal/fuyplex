@@ -4,7 +4,17 @@
 import { BROKER_SWITCH } from './sessions/elevatedPty'
 import { preloadPolicy } from './policy'
 
-if (process.argv.includes(BROKER_SWITCH)) void import('./brokerMain').then((m) => m.startBroker())
+const cliArgs = process.argv.slice(process.defaultApp ? 2 : 1)
+if (cliArgs[0] === 'exec' || cliArgs[0] === 'hosts' || cliArgs[0] === '--help') {
+  void import('./cli/client').then(async (m) => {
+    try {
+      process.exit(await m.runCli(cliArgs))
+    } catch {
+      process.exit(125)
+    }
+  })
+} else if (process.argv.includes(BROKER_SWITCH))
+  void import('./brokerMain').then((m) => m.startBroker())
 else {
   // Runs beside the loading of the app, which awaits the same read before its first window.
   void preloadPolicy()

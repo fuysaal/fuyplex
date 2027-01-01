@@ -13,6 +13,7 @@ import { testHooksAllowed } from './testHooks'
 
 export interface Policy {
   disableAI?: boolean
+  disableCli?: boolean
   disableListener?: boolean
   requireSecurityCheck?: boolean
   requireLock?: boolean
@@ -30,6 +31,7 @@ export interface Policy {
 /** Registry / JSON value name → policy field and its type. */
 export const POLICY_NAMES: Record<string, [keyof Policy, 'bool' | 'int' | 'string']> = {
   DisableAI: ['disableAI', 'bool'],
+  DisableLocalCLI: ['disableCli', 'bool'],
   DisableReverseShellListener: ['disableListener', 'bool'],
   RequireServerSecurityCheck: ['requireSecurityCheck', 'bool'],
   RequireLock: ['requireLock', 'bool'],
@@ -176,6 +178,7 @@ export function setPolicyForTest(p: Policy | null): void {
 export function forcedSettings(p: Policy): Partial<Settings> {
   const f: Partial<Settings> = {}
   if (p.disableAI) f.aiEnabled = false
+  if (p.disableCli) f.cliEnabled = false
   if (p.disableListener) f.listenerEnabled = false
   if (p.requireSecurityCheck) f.sshAuditEnabled = true
   if (p.requireLock) f.lockEnabled = true

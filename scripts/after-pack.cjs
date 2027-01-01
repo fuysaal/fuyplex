@@ -4,11 +4,36 @@
 // Windows: keeps elevate.exe out of the portable package (nsis has an option for it).
 const fs = require('node:fs')
 const path = require('node:path')
+const { execFileSync } = require('node:child_process')
 const { fixPtyPerms } = require('./pty-perms.cjs')
 
 exports.default = async function afterPack(context) {
   for (const target of context.targets ?? []) {
     if (target.name === 'portable') target.options.packElevateHelper = false
+  }
+  if (context.electronPlatformName === 'win32') {
+    const bin = path.join(context.appOutDir, 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    const compiler = path.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'Microsoft.NET',
+      'Framework64',
+      'v4.0.30319',
+      'csc.exe'
+    )
+    const source = path.join(__dirname, '..', 'build', 'cli', 'FuyplexCli.cs')
+    execFileSync(
+      compiler,
+      [
+        '/nologo',
+        '/target:exe',
+        '/platform:x64',
+        '/optimize+',
+        '/out:' + path.join(bin, 'fuyplex.exe'),
+        source
+      ],
+      { windowsHide: true, stdio: 'pipe' }
+    )
   }
   if (context.electronPlatformName !== 'darwin') return
   const app = fs.readdirSync(context.appOutDir).find((n) => n.endsWith('.app'))

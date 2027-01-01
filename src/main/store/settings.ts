@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { isAiPort } from '../../shared/ai'
+import { isCliHostIds } from '../../shared/cli'
 import {
   isEditorPath,
   isHighlightRules,
@@ -89,6 +90,9 @@ const OPTIONAL: { [K in keyof Settings]?: (v: unknown) => boolean } = {
   passwordManagersEnabled: isBool,
   sftpEnabled: isBool,
   snippetsEnabled: isBool,
+  cliEnabled: isBool,
+  cliHostIds: isCliHostIds,
+  cliElevateHostIds: isCliHostIds,
   keyManagerEnabled: isBool,
   workspacesEnabled: isBool,
   x11Display: isX11Display,

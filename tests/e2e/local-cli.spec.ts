@@ -1,0 +1,132 @@
+import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { Server, utils, type Connection } from 'ssh2'
+import { KnownHosts, fingerprint } from '../../src/main/store/knownHosts'
+
+interface Result {
+  code: number
+  stdout: string
+  stderr: string
+}
+const call = (profile: string, args: string[]): Promise<Result> =>
+  new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [path.resolve('out/main/cliEntry.js'), ...args],
+      {
+        env: { ...process.env, FUYPLEX_CLI_PROFILE: profile },
+        windowsHide: true,
+        timeout: 15_000
+      },
+      (err, stdout, stderr) =>
+        resolve({ code: typeof err?.code === 'number' ? err.code : err ? 125 : 0, stdout, stderr })
+    )
+  })
+
+test('local CLI runs through the existing unlocked app and refuses locked, closed and unapproved hosts', async () => {
+  test.setTimeout(90000)
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'fuyplex-cli-e2e-'))
+  const secret = 'local-fixture-password'
+  let k = utils.generateKeyPairSync('ed25519')
+  for (let i = 0; i < 10 && utils.parseKey(k.public) instanceof Error; i++)
+    k = utils.generateKeyPairSync('ed25519')
+  const pub = utils.parseKey(k.public)
+  if (pub instanceof Error) throw pub
+  const conns: Connection[] = []
+  const commands: string[] = []
+  const server = new Server({ hostKeys: [k.private] }, (conn) => {
+    conns.push(conn)
+    conn.on('error', () => {})
+    conn.on('authentication', (ctx) => {
+      if (ctx.method === 'password' && ctx.password === secret && ctx.username === 'fixture')
+        ctx.accept()
+      else ctx.reject(['password'])
+    })
+    conn.on('ready', () =>
+      conn.on('session', (accept) => {
+        const session = accept()
+        session.on('pty', (_accept, reject) => reject?.())
+        session.on('exec', (accept, _reject, info) => {
+          commands.push(info.command)
+          const channel = accept()
+          channel.write('fixture-stdout\n')
+          channel.stderr.write('fixture-stderr\n')
+          channel.exit(7)
+          channel.end()
+        })
+      })
+    )
+  })
+  let app: ElectronApplication | undefined
+  try {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const addr = server.address()
+    if (typeof addr === 'string' || addr === null) throw new Error('No loopback port')
+    new KnownHosts(path.join(profile, 'known_hosts')).trust(
+      '127.0.0.1',
+      addr.port,
+      fingerprint(pub.getPublicSSH())
+    )
+    expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
+    fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ restoreSession: false }))
+    app = await electron.launch({
+      args: ['.'],
+      env: { ...process.env, FUYPLEX_USER_DATA: profile, FUYPLEX_E2E: '1' }
+    })
+    const page = await app.firstWindow()
+    await page.waitForSelector('.tab-pane.active .xterm')
+    expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
+    const host = await page.evaluate(
+      async (p) =>
+        window.fuyplex.saveHost({
+          name: 'CLI fixture',
+          host: '127.0.0.1',
+          port: p.port,
+          username: 'fixture',
+          group: null,
+          auth: 'password',
+          keyPath: null,
+          secret: p.secret
+        }),
+      { port: addr.port, secret }
+    )
+    await page.locator('.titlebar').getByRole('button', { name: 'Settings' }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByRole('button', { name: 'Features', exact: true }).click()
+    await settings.getByLabel('Local command-line automation (CLI)', { exact: true }).check()
+    await settings.getByLabel('Allow CLI: CLI fixture', { exact: true }).check()
+    await settings.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.keyboard.press('Escape')
+    const listed = await call(profile, ['hosts', '--json'])
+    expect(listed.code).toBe(0)
+    expect(JSON.parse(listed.stdout)).toEqual([{ id: host.id, name: 'CLI fixture' }])
+    expect(listed.stdout).not.toContain(secret)
+    expect((await call(profile, ['exec', 'other', '--', 'whoami'])).code).toBe(125)
+    const result = await call(profile, ['exec', 'CLI fixture', '--', 'whoami'])
+    expect(result).toEqual({ code: 7, stdout: 'fixture-stdout\n', stderr: 'fixture-stderr\n' })
+    expect(commands).toEqual(["'whoami'"])
+    expect(app.windows()).toHaveLength(1)
+    const audit = fs.readFileSync(path.join(profile, 'cli-local', 'audit.jsonl'), 'utf8')
+    expect(audit).not.toContain(secret)
+    expect(audit).not.toContain('fixture-stdout')
+    expect(audit).not.toContain('whoami')
+    expect(audit).toContain('commandHmacSha256')
+    await page.evaluate(async () => {
+      await window.fuyplex.setMasterPassword(null, 'fixture-only-master-password')
+      await window.fuyplex.lockNow()
+    })
+    expect((await call(profile, ['exec', 'CLI fixture', '--', 'whoami'])).code).toBe(125)
+    expect(commands).toHaveLength(1)
+    await app.close()
+    app = undefined
+    expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
+  } finally {
+    await app?.close()
+    for (const conn of conns) conn.end()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  }
+})

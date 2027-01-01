@@ -5,6 +5,7 @@ import { riskText } from './risks'
 import ChordRecorder from './ChordRecorder'
 import type { Draft } from './draft'
 import { Toggle } from './Toggle'
+import type { Host } from '../../../../shared/types'
 
 interface Props {
   draft: Draft
@@ -20,6 +21,10 @@ export default function FeaturesPane({ draft, onChange }: Props): React.JSX.Elem
     window.fuyplex.globalHotkeyStatus().then(setHotkey, () => setHotkey('off'))
   }, [])
   const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => onChange({ ...draft, [k]: v })
+  const [cliHosts, setCliHosts] = useState<Host[]>([])
+  useEffect(() => {
+    if (draft.cliEnabled) window.fuyplex.listHosts().then(setCliHosts, () => setCliHosts([]))
+  }, [draft.cliEnabled])
   const [models, setModels] = useState<string[] | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
   const loadModels = (): void => {
@@ -96,6 +101,64 @@ export default function FeaturesPane({ draft, onChange }: Props): React.JSX.Elem
         hint="Measured with the SSH keepalive every 5 seconds while the pane is visible."
         onChange={(v) => set('latencyIndicator', v)}
       />
+      <Toggle
+        checked={draft.cliEnabled}
+        managed={managed('cliEnabled')}
+        label="Local command-line automation (CLI)"
+        hint="Off by default. Only runs while Fuyplex is open and unlocked. Local encrypted IPC, no network listener or telemetry."
+        onChange={(v) =>
+          onChange({
+            ...draft,
+            cliEnabled: v,
+            ...(v ? {} : { cliHostIds: [], cliElevateHostIds: [] })
+          })
+        }
+      />
+      {draft.cliEnabled && (
+        <div className="feature-hint">
+          <p className="hint">
+            Select each saved SSH host allowed for non-interactive commands. Other local software
+            running as you could request commands after you enable this. Root needs separate
+            permission and non-interactive sudo.
+          </p>
+          {cliHosts
+            .filter((h) => h.protocol === 'ssh')
+            .map((h) => (
+              <div key={h.id}>
+                <Toggle
+                  checked={draft.cliHostIds.includes(h.id)}
+                  label={'Allow CLI: ' + h.name}
+                  onChange={(v) =>
+                    onChange({
+                      ...draft,
+                      cliHostIds: v
+                        ? [...draft.cliHostIds, h.id]
+                        : draft.cliHostIds.filter((id) => id !== h.id),
+                      cliElevateHostIds: v
+                        ? draft.cliElevateHostIds
+                        : draft.cliElevateHostIds.filter((id) => id !== h.id)
+                    })
+                  }
+                />
+                {draft.cliHostIds.includes(h.id) &&
+                  (h.elevate === 'sudo' || h.username.toLowerCase() === 'root') && (
+                    <Toggle
+                      checked={draft.cliElevateHostIds.includes(h.id)}
+                      label={'Allow root login or explicit non-interactive sudo: ' + h.name}
+                      onChange={(v) =>
+                        set(
+                          'cliElevateHostIds',
+                          v
+                            ? [...draft.cliElevateHostIds, h.id]
+                            : draft.cliElevateHostIds.filter((id) => id !== h.id)
+                        )
+                      }
+                    />
+                  )}
+              </div>
+            ))}
+        </div>
+      )}
       <h3 className="feature-group">Terminal</h3>
       <Toggle
         checked={draft.snippetsEnabled}

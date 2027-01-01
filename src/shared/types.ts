@@ -88,6 +88,10 @@ export interface Settings {
   sftpEnabled: boolean
   /** Saved commands and macros: the palette, the button bar and their settings page. */
   snippetsEnabled: boolean
+  /** Local command-line automation, opt-in and scoped to explicitly chosen SSH hosts. */
+  cliEnabled: boolean
+  cliHostIds: string[]
+  cliElevateHostIds: string[]
   /** Settings > SSH keys: create keys and install them on servers. */
   keyManagerEnabled: boolean
   /** Saved layouts that open several panes (and their commands) at once. */

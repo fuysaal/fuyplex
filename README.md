@@ -142,6 +142,27 @@ Fuyplex is a tool for connecting to remote systems, so we take its security seri
 
 If you find a security problem, please report it privately through the repository's **Security** tab rather than a public issue.
 
+## Local CLI (opt-in)
+
+Enable **Settings > Features > Local command-line automation (CLI)** and select the saved SSH hosts individually. Fuyplex must already be open and unlocked. The command does not open or focus a window. Disabling the feature or locking the app closes the local endpoint and cancels outstanding requests.
+
+On Linux, use the installed `fuyplex` executable (or run the AppImage with the CLI arguments). On Windows, use the console launcher in the installed/extracted application's `bin\fuyplex.exe` directory. Add that bin directory to PATH yourself if you want to type `fuyplex` from any terminal; the app does not change PATH. The portable extraction path only exists while the portable app is running.
+
+Examples:
+
+```sh
+fuyplex hosts --json
+fuyplex exec my-host -- whoami
+fuyplex exec my-host --json --timeout 30 --retry 2 -- uptime
+fuyplex exec my-host --no-elevate -- echo "hello world"
+```
+
+The CLI accepts POSIX remote command arguments, not local shell text. If a remote shell expression is needed, explicitly use the remote shell with its command argument. Without JSON mode, stdout/stderr are returned as separate byte streams. JSON mode contains UTF-8 stdout/stderr and the remote exit code. The timeout is 1–300 seconds; at most two retry attempts are allowed and only before a remote exec is sent. A disconnect after dispatch has an unknown outcome and is never automatically retried. Output is limited to 8 MiB total. Local failures use exit 125 (invalid syntax 2, cancellation 130).
+
+Root is **off by default**. For a host configured for sudo, explicitly allow non-interactive sudo for that host and use `--elevate`. Only passwordless/non-interactive `sudo -n` is supported; no saved root password is sent or prompted for by the CLI. The first CLI version does not support system SSH/Kerberos, external password-manager prompts, proxy/jump hosts, or interactive commands. Production-guard, active project scope and administrator policies may deny commands. Unknown or changed SSH host keys must be verified in the GUI. If security inspection or full session logging is required by policy, the CLI refuses to run.
+
+No network-facing endpoint, account or telemetry is added. A same-user private, encrypted filesystem mailbox connects the client to the already-open app; commands and results never appear in plaintext mailbox files. Local audit records time, saved host ID, argument count, elevation, a keyed command digest and outcome, not credentials, raw arguments or remote output. Do not place secrets in command arguments, as the operating system or your shell history may retain them. Enabling the CLI allows processes running as the same OS user to request commands on the allowed hosts; it does not protect against already-compromised local user accounts.
+
 ## Contributing
 
 Contributions are welcome — bug reports, fixes and improvements. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first, and open an issue to discuss larger changes before starting.

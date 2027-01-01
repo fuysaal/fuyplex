@@ -9,12 +9,19 @@
     <definitions>
       <definition name="SUPPORTED_Fuyplex_0_4" displayName="$(string.SUPPORTED_Fuyplex_0_4)" />
       <definition name="SUPPORTED_Fuyplex_0_6" displayName="$(string.SUPPORTED_Fuyplex_0_6)" />
+      <definition name="SUPPORTED_Fuyplex_0_10" displayName="$(string.SUPPORTED_Fuyplex_0_10)" />
     </definitions>
   </supportedOn>
   <categories>
     <category name="Fuyplex" displayName="$(string.Fuyplex)" />
   </categories>
   <policies>
+    <policy name="DisableLocalCLI" class="Both" displayName="$(string.DisableLocalCLI)" explainText="$(string.DisableLocalCLI_Explain)" key="Software\Policies\Fuyplex" valueName="DisableLocalCLI">
+      <parentCategory ref="Fuyplex" />
+      <supportedOn ref="SUPPORTED_Fuyplex_0_10" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="DisableAI" class="Both" displayName="$(string.DisableAI)" explainText="$(string.DisableAI_Explain)" key="Software\Policies\Fuyplex" valueName="DisableAI">
       <parentCategory ref="Fuyplex" />
       <supportedOn ref="SUPPORTED_Fuyplex_0_4" />
