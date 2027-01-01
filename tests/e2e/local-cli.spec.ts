@@ -11,13 +11,11 @@ interface Result {
   stdout: string
   stderr: string
 }
-const call = (profile: string, args: string[]): Promise<Result> =>
+const call = (profile: string, args: string[], ship = false): Promise<Result> =>
   new Promise((resolve) => {
     execFile(
-      process.env.FUYPLEX_TEST_PACKAGED_CLI || process.execPath,
-      process.env.FUYPLEX_TEST_PACKAGED_CLI
-        ? args
-        : [path.resolve('out/main/cliEntry.js'), ...args],
+      ship ? process.env.FUYPLEX_TEST_PACKAGED_CLI! : process.execPath,
+      ship ? args : [path.resolve('out/main/cliEntry.js'), ...args],
       {
         env: { ...process.env, FUYPLEX_CLI_PROFILE: profile },
         windowsHide: true,
@@ -106,7 +104,7 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
     await settings.getByRole('button', { name: 'Save', exact: true }).click()
     await page.keyboard.press('Escape')
     const listed = await call(profile, ['hosts', '--json'])
-    expect(listed.code).toBe(0)
+    expect(listed.code, JSON.stringify(listed)).toBe(0)
     expect(JSON.parse(listed.stdout)).toEqual([{ id: host.id, name: 'CLI fixture' }])
     expect(listed.stdout).not.toContain(secret)
     expect((await call(profile, ['exec', 'other', '--', 'whoami'])).code).toBe(125)
@@ -132,15 +130,15 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
           async () => {
             if (packaged?.exitCode !== null || packaged?.signalCode !== null)
               throw new Error('Packaged app exited during startup')
-            return (await call(profile, ['hosts', '--json'])).code
+            return await call(profile, ['hosts', '--json'], true)
           },
           { timeout: 20000 }
         )
-        .toBe(0)
-      const packagedList = await call(profile, ['hosts', '--json'])
+        .toMatchObject({ code: 0 })
+      const packagedList = await call(profile, ['hosts', '--json'], true)
       expect(JSON.parse(packagedList.stdout)).toEqual([{ id: host.id, name: 'CLI fixture' }])
-      expect((await call(profile, ['exec', 'other', '--', 'whoami'])).code).toBe(125)
-      expect(await call(profile, ['exec', 'CLI fixture', '--', 'whoami'])).toEqual({
+      expect((await call(profile, ['exec', 'other', '--', 'whoami'], true)).code).toBe(125)
+      expect(await call(profile, ['exec', 'CLI fixture', '--', 'whoami'], true)).toEqual({
         code: 7,
         stdout: 'fixture-stdout\n',
         stderr: 'fixture-stderr\n'
@@ -148,7 +146,7 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
       expect(commands).toEqual(["'whoami'", "'whoami'"])
       await stopPackaged(packaged)
       packaged = undefined
-      expect((await call(profile, ['hosts', '--json'])).code).toBe(125)
+      expect((await call(profile, ['hosts', '--json'], true)).code).toBe(125)
       app = await launchDev()
       page = await app.firstWindow()
       await page.waitForSelector('.tab-pane.active .xterm')
