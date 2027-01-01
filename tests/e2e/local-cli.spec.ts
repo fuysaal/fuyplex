@@ -170,11 +170,18 @@ test('local CLI runs through the existing unlocked app and refuses locked, close
   }
 })
 
-// Never enable the inspector or disable Electron sandboxing for the release build.
+// Never enable the inspector. The default is a normal sandboxed release launch.
+// Docker's default seccomp policy blocks nested Chromium namespaces; use the
+// same test-only sandbox exception Playwright uses, only in the disposable QA container.
 function spawnPackaged(executable: string, profile: string): ChildProcess {
   const child = spawn(
     executable,
-    process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : [],
+    process.platform === 'linux'
+      ? [
+          '--password-store=gnome-libsecret',
+          ...(process.env.FUYPLEX_TEST_PACKAGED_IN_CONTAINER === '1' ? ['--no-sandbox'] : [])
+        ]
+      : [],
     {
       env: { ...process.env, FUYPLEX_USER_DATA: profile },
       windowsHide: true,
