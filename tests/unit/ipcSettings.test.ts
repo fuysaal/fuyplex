@@ -31,6 +31,7 @@ import { closeListeners, registerIpc } from '../../src/main/ipc'
 import { registerPasswordManagerIpc } from '../../src/main/pwmanager/ipc'
 import { setPolicyForTest } from '../../src/main/policy'
 import { IPC } from '../../src/shared/ipc'
+import { SnippetStore } from '../../src/main/store/snippets'
 import { DEFAULT_SETTINGS } from '../../src/shared/settingsDefaults'
 
 const base = { fontFamily: 'Consolas', fontSize: 14, theme: 'dark' as const }
@@ -211,4 +212,54 @@ test('password managers that are switched off are not started', async () => {
   on = true
   expect(await handlers.get(IPC.pwmTest)!({}, ref)).toEqual({ ok: true, length: 2 })
   expect(await handlers.get(IPC.pwmItems)!({}, ref)).toEqual({ ok: true, items: [] })
+})
+
+test('snippets:save retains macro and button bar through IPC, edit and restart', () => {
+  const file = path.join(userData, 'snippets.json')
+  const snippets = new SnippetStore(file)
+  handlers.clear()
+  registerIpc({ snippets } as never)
+  const save = handlers.get(IPC.snippetsSave)!
+  const input = { name: 'Two steps', command: 'echo ready\nwait: ready', run: false }
+  const saved = save({}, { ...input, bar: true, macro: true, unused: 'ignored' }) as {
+    id: string
+  }
+  expect(saved).toMatchObject({ ...input, bar: true, macro: true })
+  expect(saved).not.toHaveProperty('unused')
+  expect(new SnippetStore(file).list()).toEqual([saved])
+  expect(handlers.get(IPC.snippetsList)!({}, undefined)).toEqual([saved])
+  const plain = save(
+    {},
+    { id: saved.id, ...input, command: 'echo ready', bar: false, macro: false }
+  )
+  expect(plain).not.toHaveProperty('bar')
+  expect(plain).not.toHaveProperty('macro')
+  expect(new SnippetStore(file).list()).toEqual([plain])
+  const oldClient = save({}, { name: 'Legacy', command: 'echo legacy', run: true })
+  expect(oldClient).not.toHaveProperty('bar')
+  expect(oldClient).not.toHaveProperty('macro')
+})
+
+test('snippets:save rejects invalid flags and invalid macro without changing the file', () => {
+  const file = path.join(userData, 'snippets.json')
+  const snippets = new SnippetStore(file)
+  handlers.clear()
+  registerIpc({ snippets } as never)
+  const save = handlers.get(IPC.snippetsSave)!
+  const input = { name: 'Valid', command: 'echo ok', run: false }
+  const saved = save({}, input) as { id: string }
+  const before = fs.readFileSync(file, 'utf8')
+  for (const bad of [
+    { bar: 'true' },
+    { bar: 1 },
+    { bar: null },
+    { macro: 'false' },
+    { macro: 1 },
+    { macro: null },
+    { macro: true, command: 'wait:' },
+    { name: 42 }
+  ]) {
+    expect(() => save({}, { ...input, id: saved.id, ...bad })).toThrow('INVALID_ARGS')
+    expect(fs.readFileSync(file, 'utf8')).toBe(before)
+  }
 })

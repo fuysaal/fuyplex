@@ -1,4 +1,5 @@
-import { statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import { isAiPort } from '../../shared/ai'
 import {
   isEditorPath,
@@ -20,7 +21,7 @@ import {
   type SshAgentKind
 } from '../../shared/types'
 import { DEFAULT_SETTINGS } from '../../shared/settingsDefaults'
-import { readJsonSafe } from './jsonFile'
+import { parseJsonSafe, readJsonSafe } from './jsonFile'
 import { applyPolicy } from '../policy'
 
 /** A drive folder (C:\\…) on Windows, /… elsewhere. */
@@ -139,29 +140,26 @@ function optionalFields(r: Record<string, unknown>, strict: boolean): Partial<Se
   return out as Partial<Settings>
 }
 
-/** Keep one validated snapshot, never the unfiltered JSON or the policy overlay.
- * Check identity and change time as well as mtime: saves replace the file and
- * the settings editor can change it in place between two IPC calls.
+/** Cache only validated settings and a content digest, never the raw JSON or policy overlay.
+ * File metadata can collide on rapid same-size writes (especially on Windows).
+ * Read once per call; reuse validation only when the content is identical.
  */
 let last: { file: string; revision: string; settings: Settings } | undefined
 
 export function loadSettings(dir: string): Settings {
   const file = path.join(dir, 'settings.json')
-  let revision: string | undefined
+  let contents: string
   try {
-    const s = statSync(file, { bigint: true, throwIfNoEntry: false })
-    if (!s) {
-      last = undefined
-      return applyPolicy(DEFAULT_SETTINGS)
-    }
-    revision = [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':')
+    contents = fs.readFileSync(file, 'utf8')
   } catch {
-    // A profile may allow reads but deny metadata. Do not serve an old snapshot.
+    last = undefined
+    return applyPolicy(DEFAULT_SETTINGS)
   }
+  const revision = createHash('sha256').update(contents).digest('hex')
   if (last && last.file === file && last.revision === revision)
     return applyPolicy(structuredClone(last.settings))
   last = undefined
-  const raw = readJsonSafe<unknown>(file, null)
+  const raw = parseJsonSafe<unknown>(file, contents, null)
   const out: Settings = { ...DEFAULT_SETTINGS }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return applyPolicy(out)
   const r = raw as Record<string, unknown>
@@ -172,7 +170,7 @@ export function loadSettings(dir: string): Settings {
   if (r.theme === 'dark' || r.theme === 'light') out.theme = r.theme
   if (r.shell === null || typeof r.shell === 'string') out.shell = r.shell
   const settings = { ...out, ...optionalFields(r, false) }
-  if (revision) last = { file, revision, settings: structuredClone(settings) }
+  last = { file, revision, settings: structuredClone(settings) }
   return applyPolicy(settings)
 }
 

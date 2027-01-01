@@ -31,3 +31,14 @@ test('rejects empty, oversized and unknown input; a corrupt file loads empty', (
   fs.writeFileSync(file, '{oops')
   expect(new SnippetStore(file).list()).toEqual([])
 })
+
+test('rejects non-boolean snippet flags before normalization', () => {
+  const s = new SnippetStore(file)
+  for (const bad of [{ bar: 'false' }, { macro: 1 }, { macro: null }]) {
+    expect(() => s.save({ name: 'x', command: 'echo x', run: false, ...bad } as never)).toThrow(
+      'INVALID_ARGS'
+    )
+  }
+  expect(s.list()).toEqual([])
+  expect(fs.existsSync(file)).toBe(false)
+})

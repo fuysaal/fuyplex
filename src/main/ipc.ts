@@ -448,15 +448,24 @@ export function registerIpc({
   if (snippets) {
     ipcMain.handle(IPC.snippetsList, () => snippets.list())
     ipcMain.handle(IPC.snippetsSave, (_e, p: unknown) => {
-      if (!isObj(p) || typeof p.command !== 'string' || typeof p.run !== 'boolean') {
+      if (
+        !isObj(p) ||
+        typeof p.name !== 'string' ||
+        typeof p.command !== 'string' ||
+        typeof p.run !== 'boolean' ||
+        (p.id !== undefined && typeof p.id !== 'string') ||
+        (p.bar !== undefined && typeof p.bar !== 'boolean') ||
+        (p.macro !== undefined && typeof p.macro !== 'boolean')
+      ) {
         throw new Error('INVALID_ARGS')
       }
-      if (p.id !== undefined && typeof p.id !== 'string') throw new Error('INVALID_ARGS')
       return snippets.save({
-        id: p.id as string | undefined,
-        name: p.name as string,
+        id: p.id,
+        name: p.name,
         command: p.command,
-        run: p.run
+        run: p.run,
+        bar: p.bar,
+        macro: p.macro
       })
     })
     ipcMain.handle(IPC.snippetsRemove, (_e, p: unknown) => {

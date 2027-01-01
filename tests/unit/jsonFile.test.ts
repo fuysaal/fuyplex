@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import fs from 'node:fs'
+import fs, { statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { readJsonSafe, writeJsonAtomic } from '../../src/main/store/jsonFile'
@@ -9,6 +9,11 @@ import {
   DEFAULT_SETTINGS,
   OLD_DEFAULT_FONTS
 } from '../../src/main/store/settings'
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return { ...actual, statSync: vi.fn(actual.statSync) }
+})
 
 let dir: string
 beforeEach(() => {
@@ -38,15 +43,18 @@ describe('readJsonSafe', () => {
   })
 })
 
-it('reads unchanged settings once and notices replacements, deletion and recreation', () => {
+it('validates unchanged content once and notices replacements, deletion and recreation', () => {
   const file = path.join(dir, 'settings.json')
   writeJsonAtomic(file, { fontSize: 16 })
   const read = vi.spyOn(fs, 'readFileSync')
+  const parse = vi.spyOn(JSON, 'parse')
+  const saved = JSON.stringify({ fontSize: 16 }, null, 2)
   try {
     const first = loadSettings(dir)
     first.fontSize = 24
     expect(loadSettings(dir).fontSize).toBe(16)
-    expect(read.mock.calls.filter(([p]) => p === file)).toHaveLength(1)
+    expect(read.mock.calls.filter(([p]) => p === file)).toHaveLength(2)
+    expect(parse.mock.calls.filter(([s]) => s === saved)).toHaveLength(1)
     writeJsonAtomic(file, { fontSize: 18 })
     expect(loadSettings(dir).fontSize).toBe(18)
     fs.unlinkSync(file)
@@ -55,7 +63,41 @@ it('reads unchanged settings once and notices replacements, deletion and recreat
     expect(loadSettings(dir).fontSize).toBe(20)
   } finally {
     read.mockRestore()
+    parse.mockRestore()
   }
+})
+
+it('does not reuse stale settings when same-size edits have identical metadata', () => {
+  const file = path.join(dir, 'settings.json')
+  const valid = JSON.stringify({ scrollback: 1_000_000, lockEnabled: true })
+  const changed = JSON.stringify({ scrollback: 5_000_000, lockEnabled: false }) + ' '
+  // Keep the write sizes identical and freeze metadata to reproduce coarse filesystem timestamps.
+  const initial = valid + '  '
+  expect(initial.length).toBe(changed.length)
+  fs.writeFileSync(file, initial)
+  const frozen = fs.statSync(file, { bigint: true })
+  const stat = vi.mocked(statSync).mockReturnValue(frozen as unknown as fs.Stats)
+  try {
+    expect(loadSettings(dir).scrollback).toBe(1_000_000)
+    expect(loadSettings(dir).lockEnabled).toBe(true)
+    fs.writeFileSync(file, changed)
+    expect(loadSettings(dir).scrollback).toBe(DEFAULT_SETTINGS.scrollback)
+    expect(loadSettings(dir).lockEnabled).toBe(false)
+  } finally {
+    stat.mockRestore()
+  }
+})
+
+it('clears cached data on corrupt and missing settings, then accepts restored content', () => {
+  const file = path.join(dir, 'settings.json')
+  fs.writeFileSync(file, '\uFEFF{"fontSize":18}')
+  expect(loadSettings(dir).fontSize).toBe(18)
+  fs.writeFileSync(file, '{invalid')
+  expect(loadSettings(dir).fontSize).toBe(DEFAULT_SETTINGS.fontSize)
+  expect(fs.existsSync(file + '.bak')).toBe(true)
+  expect(loadSettings(dir).fontSize).toBe(DEFAULT_SETTINGS.fontSize)
+  fs.writeFileSync(file, '\uFEFF{"fontSize":18}')
+  expect(loadSettings(dir).fontSize).toBe(18)
 })
 
 describe('writeJsonAtomic', () => {

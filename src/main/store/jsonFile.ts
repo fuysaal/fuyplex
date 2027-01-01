@@ -8,6 +8,11 @@ export function readJsonSafe<T>(file: string, fallback: T): T {
   } catch {
     return fallback
   }
+  return parseJsonSafe(file, raw, fallback)
+}
+
+/** Parse an already-read snapshot with the same corrupt-file recovery as readJsonSafe. */
+export function parseJsonSafe<T>(file: string, raw: string, fallback: T): T {
   try {
     return JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw) as T
   } catch {

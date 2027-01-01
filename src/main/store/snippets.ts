@@ -51,8 +51,9 @@ export class SnippetStore {
 
   save(input: SnippetInput): Snippet {
     const name = typeof input.name === 'string' ? input.name.trim() : ''
-    const next = pick({ ...input, id: input.id ?? crypto.randomUUID(), name })
-    if (!valid(next)) throw new Error('INVALID_ARGS')
+    const candidate = { ...input, id: input.id ?? crypto.randomUUID(), name }
+    if (!valid(candidate)) throw new Error('INVALID_ARGS')
+    const next = pick(candidate)
     const exists = this.items.some((s) => s.id === next.id)
     if (input.id !== undefined && !exists) throw new Error('INVALID_ARGS')
     if (!exists && this.items.length >= MAX_SNIPPETS) throw new Error('INVALID_ARGS')
