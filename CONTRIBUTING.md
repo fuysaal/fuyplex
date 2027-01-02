@@ -37,6 +37,19 @@ npm run test:e2e
 
 A pre-commit hook runs lint and typecheck automatically.
 
+The dependency-free repository privacy guard checks the current checkout for private files,
+specific credential patterns and hardcoded home paths. Run it before staging changes:
+
+```bash
+node --test scripts/check-repository-privacy.test.cjs
+node scripts/check-repository-privacy.cjs
+```
+
+CI runs the same checks on Windows and Linux. The guard reports only rule, file and line,
+never credential values. Existing synthetic fixtures have exact file-scoped fingerprints;
+do not add real secrets to the exceptions. This is not a complete secret scanner and does
+not erase or scan the complete historical Git record.
+
 ## Guidelines
 
 - Keep pull requests focused; one logical change per PR.

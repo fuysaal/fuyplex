@@ -12,7 +12,7 @@ import {
   promptParts
 } from '../../src/shared/prompt'
 
-const fixed = { user: 'fuysal', host: 'fuysaal' }
+const fixed = { user: 'test-user', host: 'test-host' }
 
 test('templates split into text and tokens; unknown words stay text', () => {
   expect(parseTemplate('{user}@{host} {foo} {dir}$')).toEqual([
@@ -40,7 +40,7 @@ test('styles pick a preset, the custom template, or none', () => {
 test('bash: tokens become PS1 escapes, literal text is never expanded', () => {
   const parts = parseTemplate('{user}@{host}:{cwd}$ ')
   expect(bashPS1(parts, false, null)).toBe('\\u@\\h:\\w\\$ ')
-  expect(bashPS1(parts, false, fixed)).toBe('fuysal@fuysaal:\\w\\$ ')
+  expect(bashPS1(parts, false, fixed)).toBe('test-user@test-host:\\w\\$ ')
   expect(bashPS1(parseTemplate('$(rm -rf ~) `x` !1 \\'), false, null)).toBe(
     '\\$(rm -rf ~) \\`x\\` !!1 \\\\'
   )
@@ -49,7 +49,7 @@ test('bash: tokens become PS1 escapes, literal text is never expanded', () => {
 
 test('cmd: special characters become $ codes', () => {
   expect(cmdPrompt(parseTemplate('{user}@{host} {cwd}>'), false, fixed)).toBe(
-    'fuysal@fuysaal$S$P$G'
+    'test-user@test-host$S$P$G'
   )
   expect(cmdPrompt(parseTemplate('a|b&c(d)=e$'), false, fixed)).toBe('a$Bb$Ac$Cd$F$Qe$$')
   expect(cmdPrompt(parseTemplate('{cwd}'), true, fixed)).toBe('$E[1;34m$P$E[0m')
@@ -57,7 +57,7 @@ test('cmd: special characters become $ codes', () => {
 
 test("PowerShell: literals are single-quoted with '' escapes", () => {
   const expr = powershellPrompt(parseTemplate("it's {user}"), false, fixed)
-  expect(expr).toBe("('it''s ') + ('fuysal')")
+  expect(expr).toBe("('it''s ') + ('test-user')")
   expect(powershellPrompt([], false, fixed)).toBe("''")
 })
 

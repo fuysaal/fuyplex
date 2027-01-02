@@ -34,6 +34,11 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Repository privacy guard
+        run: |
+          node --test scripts/check-repository-privacy.test.cjs
+          node scripts/check-repository-privacy.cjs
+
       - name: Install dependencies
         run: npm ci
 
