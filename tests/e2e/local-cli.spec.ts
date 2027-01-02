@@ -195,13 +195,19 @@ function spawnPackaged(executable: string, profile: string): ChildProcess {
 
 async function stopPackaged(child: ChildProcess | undefined): Promise<void> {
   if (!child || child.exitCode !== null || child.signalCode !== null) return
-  const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  const ended = new Promise<boolean>((resolve) => child.once('exit', () => resolve(true)))
+  const waitForExit = (ms: number): Promise<boolean> =>
+    Promise.race([
+      ended,
+      new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), ms)
+        timer.unref()
+      })
+    ])
   child.kill()
-  await Promise.race([
-    ended,
-    new Promise<void>((_resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Packaged app did not exit')), 10000)
-      timer.unref()
-    })
-  ])
+  if (await waitForExit(3000)) return
+  // The fixture owns this child. Linux Electron may not exit on SIGTERM.
+  // Force only that isolated process to exit, then assert the CLI fails closed.
+  child.kill('SIGKILL')
+  if (!(await waitForExit(10000))) throw new Error('Packaged fixture child did not exit')
 }
