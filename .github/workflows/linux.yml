@@ -62,8 +62,13 @@ jobs:
 
       - name: AppImage and installed DEB runtime smoke
         run: |
-          chmod +x dist/Fuyplex-0.9.10-x86_64.AppImage
-          sudo apt-get install -y ./dist/Fuyplex-0.9.10-amd64.deb
+          version=$(node -p "require('./package.json').version")
+          appimage="dist/Fuyplex-${version}-x86_64.AppImage"
+          deb="dist/Fuyplex-${version}-amd64.deb"
+          test -f "$appimage"
+          test -f "$deb"
+          chmod +x "$appimage"
+          sudo apt-get install -y "./$deb"
           debexe="/opt/Fuyplex/fuyplex"
           test -x "$debexe"
           stat -c 'chrome-sandbox owner=%U mode=%a' /opt/Fuyplex/chrome-sandbox
@@ -71,9 +76,9 @@ jobs:
           dbus-run-session -- bash -e -c '
             echo -n e2e | gnome-keyring-daemon --unlock --components=secrets >/dev/null
             export XDG_CURRENT_DESKTOP=GNOME
-            env -u WAYLAND_DISPLAY APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node scripts/qa-package-smoke.cjs dist/Fuyplex-0.9.10-x86_64.AppImage AppImage
+            env -u WAYLAND_DISPLAY APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node scripts/qa-package-smoke.cjs "$2" AppImage
             env -u WAYLAND_DISPLAY xvfb-run -a node scripts/qa-package-smoke.cjs "$1" DEB-installed
-          ' _ "$debexe"
+          ' _ "$debexe" "$appimage"
 
       - name: Upload E2E traces on failure
         if: failure()
